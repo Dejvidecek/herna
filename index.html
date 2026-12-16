@@ -436,15 +436,12 @@
             </div>
         </div>
 
-        <!-- Banner pro diváka u automatu -->
-        <div id="slot-spectator-banner" class="hidden bg-amber-950/70 border border-amber-500/50 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-            <div class="flex items-center gap-3">
-                <span class="text-xl">👀</span>
-                <p id="slot-spectator-banner-text" class="text-xs sm:text-sm text-amber-100 font-medium">
-                    Sleduješ živě hru na automatu.
-                </p>
-            </div>
-            <div id="slot-banner-play-area"></div>
+        <!-- Banner pro diváka u automatu (bez tlačítka Hrát — to je až dole pod válci) -->
+        <div id="slot-spectator-banner" class="hidden bg-amber-950/70 border border-amber-500/50 rounded-2xl px-4 py-3 flex items-center gap-3">
+            <span class="text-xl">👀</span>
+            <p id="slot-spectator-banner-text" class="text-xs sm:text-sm text-amber-100 font-medium">
+                Sleduješ živě hru na automatu.
+            </p>
         </div>
 
         <!-- Dva sloupce: Samotný automat (2/3) + Publikum, Tabulka a Chat (1/3) -->
@@ -452,24 +449,6 @@
 
             <!-- Kabinet automatu (2/3) -->
             <section class="lg:col-span-2 slot-cabinet rounded-3xl p-4 sm:p-6 flex flex-col gap-5">
-
-                <div class="bg-slate-950/90 border border-amber-500/40 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 shadow-inner">
-                    <div class="flex items-center gap-2">
-                        <span class="text-amber-400 text-lg">✨</span>
-                        <p id="slot-status-text" class="text-sm sm:text-base font-extrabold text-amber-200">
-                            Zvol sázku a roztoč válce!
-                        </p>
-                    </div>
-                    <span id="slot-multiplier-badge" class="px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/35 text-xs font-extrabold text-amber-300">
-                        Sázka 2 🪙 (1×)
-                    </span>
-                </div>
-
-                <div class="grid grid-cols-3 gap-2.5 sm:gap-4 px-3 sm:px-4 -mb-3">
-                    <div id="slot-reel-lock-0" class="text-center text-[11px] font-extrabold uppercase tracking-wider py-1 rounded-lg bg-slate-900/70 border border-slate-800 text-slate-500 transition">Válec 1</div>
-                    <div id="slot-reel-lock-1" class="text-center text-[11px] font-extrabold uppercase tracking-wider py-1 rounded-lg bg-slate-900/70 border border-slate-800 text-slate-500 transition">Válec 2</div>
-                    <div id="slot-reel-lock-2" class="text-center text-[11px] font-extrabold uppercase tracking-wider py-1 rounded-lg bg-slate-900/70 border border-slate-800 text-slate-500 transition">Válec 3</div>
-                </div>
 
                 <div class="relative bg-slate-950 p-3 sm:p-4 rounded-2xl border-2 border-amber-600/60 shadow-2xl">
                     <div class="grid grid-cols-3 gap-2.5 sm:gap-4 relative" id="slot-reels-grid">
@@ -488,77 +467,22 @@
                     </div>
                 </div>
 
-                <!-- Panel: Výhra & Riziko 2x -->
-                <div id="slot-gamble-panel" class="hidden bg-gradient-to-br from-amber-950/80 via-slate-950 to-violet-950/70 border-2 border-amber-400/70 rounded-2xl p-4 sm:p-5 space-y-4 shadow-2xl">
-                    <div class="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                            <p class="text-xs uppercase tracking-wider text-amber-300 font-bold">🔥 Výhra k dispozici!</p>
-                            <h3 class="text-lg sm:text-xl font-black text-white">
-                                Výhra <span id="slot-gamble-current" class="text-amber-300">0</span> 🪙 — lze zdvojnásobit na <span id="slot-gamble-next" class="text-emerald-300">0</span> 🪙
-                            </h3>
-                        </div>
-                        <span id="slot-gamble-streak" class="hidden px-2.5 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 text-xs font-extrabold">
-                            Série: 0×
-                        </span>
-                    </div>
-
-                    <div id="slot-gamble-stage" class="hidden bg-slate-950/90 border border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row items-center justify-between gap-4">
-                        <div class="flex items-center gap-4">
-                            <div id="slot-gamble-card" class="w-20 h-28 rounded-xl bg-gradient-to-br from-violet-900 to-slate-900 border-2 border-amber-400/60 flex flex-col items-center justify-center shadow-xl select-none">
-                                <span class="text-3xl">❓</span>
-                                <span class="text-[10px] uppercase tracking-wider text-amber-300 font-bold mt-1">Karta</span>
-                            </div>
-                            <div class="space-y-1.5">
-                                <p id="slot-gamble-prompt" class="text-sm font-bold text-white">Tipni barvu další karty:</p>
-                                <p class="text-xs text-slate-400">Šance 50 / 50 • Špatný tip smaže aktuální výhru.</p>
-                                <div class="flex items-center gap-1.5 pt-1">
-                                    <span class="text-[10px] uppercase text-slate-500 font-bold">Poslední:</span>
-                                    <div id="slot-gamble-history" class="flex items-center gap-1"></div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div id="slot-gamble-guess-buttons" class="flex items-center gap-2.5 w-full sm:w-auto">
-                            <button type="button" id="slot-guess-red-btn" onclick="guessSlotGamble('red')"
-                                class="flex-1 sm:flex-none px-5 py-3.5 rounded-xl bg-gradient-to-b from-rose-600 to-rose-700 hover:from-rose-500 hover:to-rose-600 border border-rose-400/60 text-white font-black text-sm sm:text-base shadow-lg transition active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed">
-                                ♦️♥ Červená
-                            </button>
-                            <button type="button" id="slot-guess-black-btn" onclick="guessSlotGamble('black')"
-                                class="flex-1 sm:flex-none px-5 py-3.5 rounded-xl bg-gradient-to-b from-slate-700 to-slate-900 hover:from-slate-600 hover:to-slate-800 border border-slate-400/50 text-white font-black text-sm sm:text-base shadow-lg transition active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed">
-                                ♠️♣ Černá
-                            </button>
-                        </div>
-                    </div>
-
-                    <div id="slot-gamble-main-actions" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <button type="button" id="slot-collect-btn" onclick="collectSlotWin()"
-                            class="py-3.5 px-5 rounded-xl bg-gradient-to-r from-emerald-600 to-emerald-500 hover:from-emerald-500 hover:to-emerald-400 text-white font-black text-base shadow-xl transition active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed">
-                            💰 Nechat si výhru (+<span id="slot-collect-btn-amount">0</span> 🪙)
-                        </button>
-                        <button type="button" id="slot-double-btn" onclick="activateSlotGamble()"
-                            class="py-3.5 px-5 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 hover:from-amber-400 hover:to-yellow-300 text-slate-950 font-black text-base shadow-xl transition active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed">
-                            🃏 Zdvojnásobit výhru (→ <span id="slot-double-btn-amount">0</span> 🪙)
-                        </button>
-                    </div>
-                </div>
-
                 <!-- Spodní ovládací pult automatu -->
                 <div class="bg-slate-950/85 border border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row items-center justify-between gap-4">
-                    <div class="w-full sm:w-auto space-y-2">
-                        <p id="slot-bet-label" class="text-xs font-bold uppercase tracking-wider text-slate-400 text-center sm:text-left">Výše sázky (min. 2 kredity)</p>
-                        <div id="slot-bet-buttons" class="flex items-center justify-center sm:justify-start gap-1.5 flex-wrap">
+                    <div class="w-full sm:w-auto space-y-2 shrink-0">
+                        <p id="slot-bet-label" class="text-xs font-bold uppercase tracking-wider text-slate-400 text-center sm:text-left">Výše sázky</p>
+                        <div id="slot-bet-buttons" class="flex items-center justify-center sm:justify-start gap-2 flex-wrap">
                         </div>
                     </div>
 
-                    <div class="flex flex-col sm:flex-row items-center gap-2 w-full sm:w-auto">
+                    <div class="flex flex-wrap items-center justify-center sm:justify-end gap-2.5 w-full sm:w-auto">
                         <button type="button" id="slot-unlock-btn" onclick="unlockSlotReels()"
-                            class="hidden w-full sm:w-auto py-3 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-bold text-xs transition">
+                            class="hidden py-3 px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-bold text-xs transition">
                             🔓 Odemknout válce
                         </button>
-                        <button type="button" id="slot-spin-btn" onclick="spinSlot()"
-                            class="w-full sm:w-auto min-w-[210px] py-4 px-7 rounded-2xl bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-500 hover:from-amber-400 hover:to-amber-400 text-slate-950 font-black text-base sm:text-lg tracking-wide shadow-2xl shadow-amber-900/50 transition transform active:scale-95 disabled:opacity-45 disabled:cursor-not-allowed">
-                            🎰 ROZTOČIT (<span id="slot-spin-cost">2</span> 🪙)
-                        </button>
+                        <!-- Dynamicky vykreslené tlačítko: zelené Hrát / ROZTOČIT / Červená+Černá+Karta+Do kreditu -->
+                        <div id="slot-action-panel" class="flex flex-wrap items-center justify-center sm:justify-end gap-2.5 w-full sm:w-auto">
+                        </div>
                     </div>
                 </div>
             </section>
@@ -580,18 +504,9 @@
                         <h3 class="text-sm font-extrabold text-white flex items-center gap-1.5">
                             <span>🏆</span> Výherní tabulka
                         </h3>
-                        <span id="slot-paytable-bet-tag" class="px-2 py-0.5 rounded-lg bg-amber-500/20 text-amber-300 text-xs font-bold">
-                            sázka 2 🪙
-                        </span>
                     </div>
 
                     <div id="slot-paytable-list" class="space-y-1">
-                    </div>
-
-                    <div class="pt-2.5 border-t border-slate-800 space-y-1 text-[11px] text-slate-400">
-                        <p>📐 <strong>5 linií:</strong> 3 rovně + 2 šikmo (↘ ↗).</p>
-                        <p>🔒 <strong>2 symboly v řadě:</strong> zamknou se 2 válce (prioritu má vyšší výhra) a dotáčí se 1 válec za stejnou sázku.</p>
-                        <p>🃏 <strong>Riziko 2×:</strong> každou výhru lze opakovaně zdvojit (Červená / Černá).</p>
                     </div>
                 </div>
 
