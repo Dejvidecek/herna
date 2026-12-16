@@ -94,14 +94,46 @@ export const SLOT_PAYLINES = [
     { index: 4, name: 'Šikmo ↗',      cells: [[0, 2], [1, 1], [2, 0]], color: '#c084fc' }
 ];
 
+export const DEFAULT_SLOT_GRID = [
+    ['cherry', 'seven', 'lemon'],
+    ['orange', 'star', 'plum'],
+    ['bell', 'seven', 'grape']
+];
+
+// Převede 3×3 pole válců na objekt kompatibilní s Firestore (bez vnořených polí)
+export function serializeSlotGrid(grid) {
+    const safe = deserializeSlotGrid(grid);
+    return {
+        col0: [...safe[0]],
+        col1: [...safe[1]],
+        col2: [...safe[2]]
+    };
+}
+
+// Převede mřížku z Firestore (objekt col0/col1/col2) zpět na 3×3 pole pro herní logiku
+export function deserializeSlotGrid(rawGrid) {
+    if (Array.isArray(rawGrid) && rawGrid.length === 3 && rawGrid.every(col => Array.isArray(col) && col.length === 3)) {
+        return rawGrid.map(col => [...col]);
+    }
+    if (rawGrid && typeof rawGrid === 'object') {
+        const c0 = rawGrid.col0 ?? rawGrid[0];
+        const c1 = rawGrid.col1 ?? rawGrid[1];
+        const c2 = rawGrid.col2 ?? rawGrid[2];
+        if (
+            Array.isArray(c0) && c0.length === 3 &&
+            Array.isArray(c1) && c1.length === 3 &&
+            Array.isArray(c2) && c2.length === 3
+        ) {
+            return [[...c0], [...c1], [...c2]];
+        }
+    }
+    return DEFAULT_SLOT_GRID.map(col => [...col]);
+}
+
 export function createDefaultSlotState(bet = 2) {
     return {
         spinId: 0,
-        grid: [
-            ['cherry', 'seven', 'lemon'],
-            ['orange', 'star', 'plum'],
-            ['bell', 'seven', 'grape']
-        ],
+        grid: serializeSlotGrid(DEFAULT_SLOT_GRID),
         lockedReels: [],
         lockLineIndex: null,
         lockSymbolId: null,
