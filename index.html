@@ -1,0 +1,2619 @@
+<!DOCTYPE html>
+<html lang="cs" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Herní Doupě | Multiplayer Klub pro Kamarády</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: { sans: ['Inter', 'sans-serif'] },
+                    colors: {
+                        felt: {
+                            800: '#064e3b',
+                            900: '#022c22',
+                        }
+                    }
+                }
+            }
+        };
+    </script>
+    <style>
+        body {
+            background-color: #090d16;
+            color: #f1f5f9;
+            font-family: 'Inter', sans-serif;
+            overflow-x: hidden;
+        }
+
+        /* Smaragdový herní stůl */
+        .game-table {
+            background: radial-gradient(ellipse at center, #0d5c46 0%, #063d2e 65%, #03221a 100%);
+            box-shadow: inset 0 0 60px rgba(0, 0, 0, 0.7), 0 12px 32px rgba(0, 0, 0, 0.6);
+            border: 6px solid #291c12;
+        }
+
+        /* Zlatý odlesk pro kredity */
+        .gold-glow {
+            box-shadow: 0 0 18px rgba(245, 158, 11, 0.35);
+        }
+
+        /* Animace hodu kostkou */
+        @keyframes diceRoll {
+            0% { transform: rotate(0deg) scale(0.9); }
+            25% { transform: rotate(90deg) scale(1.12); }
+            50% { transform: rotate(180deg) scale(0.95); }
+            75% { transform: rotate(270deg) scale(1.08); }
+            100% { transform: rotate(360deg) scale(1); }
+        }
+        .animate-dice {
+            animation: diceRoll 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+
+        /* Jemný scrollbar pro chat a seznamy */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #0f172a;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #334155;
+            border-radius: 9999px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #475569;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+    <!-- Globální Toast notifikace -->
+    <div id="toast-container" class="fixed top-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+    <!-- Načítací obrazovka -->
+    <div id="loading-screen" class="fixed inset-0 z-50 bg-[#090d16] flex flex-col items-center justify-center p-6 text-center">
+        <div class="w-16 h-16 border-4 border-emerald-500/30 border-t-amber-400 rounded-full animate-spin mb-4"></div>
+        <h2 class="text-xl font-bold text-white tracking-wide">Vstupuji do Herního Doupěte...</h2>
+        <p class="text-slate-400 text-sm mt-1">Ověřuji přihlášení na herním serveru</p>
+    </div>
+
+    <!-- Obrazovka přihlášení / registrace (Email + Heslo) -->
+    <div id="auth-screen" class="hidden fixed inset-0 z-40 bg-[#090d16]/95 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto">
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full p-6 sm:p-8 shadow-2xl my-auto">
+            <div class="text-center mb-5">
+                <div class="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-emerald-950 border border-emerald-700/50 text-3xl mb-3 shadow-lg">
+                    🎲
+                </div>
+                <h1 class="text-3xl font-extrabold text-white tracking-tight">Herní Doupě</h1>
+                <p class="text-slate-400 text-sm mt-1">Bezpečný účet funkční na mobilu i PC. Noví hráči získají <span class="text-amber-400 font-semibold">10 kreditů</span>!</p>
+            </div>
+
+            <!-- Přepínač karet: Přihlášení / Registrace -->
+            <div class="grid grid-cols-2 gap-1.5 p-1 bg-slate-950 rounded-xl border border-slate-800 mb-5">
+                <button type="button" id="tab-login-btn"
+                    class="py-2 rounded-lg text-sm font-bold transition bg-emerald-600 text-white shadow">
+                    Přihlášení
+                </button>
+                <button type="button" id="tab-register-btn"
+                    class="py-2 rounded-lg text-sm font-bold transition text-slate-400 hover:text-white">
+                    Registrace
+                </button>
+            </div>
+
+            <!-- Box pro chyby a speciální upozornění (včetně Demo režimu pro náhled) -->
+            <div id="auth-error-box" class="hidden mb-4 p-3.5 rounded-xl bg-rose-950/70 border border-rose-700/70 text-rose-200 text-xs sm:text-sm space-y-2">
+                <p id="auth-error-text" class="font-medium"></p>
+                <div id="demo-fallback-area" class="hidden pt-2 border-t border-rose-800/60 space-y-2">
+                    <p class="text-xs text-amber-200/90">
+                        💡 <strong>Tip pro vlastní GitHub Pages:</strong> Ve své Firebase Console otevři <em>Authentication → Sign-in method</em> a zapni <strong>Email/Password</strong>, a pak vlož své <code>firebaseConfig</code> klíče do kódu.
+                    </p>
+                    <button type="button" id="demo-mode-btn"
+                        class="w-full py-2.5 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs sm:text-sm transition shadow">
+                        🎮 Vyzkoušet v Demo náhledu (hned hrát)
+                    </button>
+                </div>
+            </div>
+
+            <!-- FORMULÁŘ: PŘIHLÁŠENÍ -->
+            <form id="login-form" class="space-y-4">
+                <div>
+                    <label for="login-email" class="block text-sm font-medium text-slate-300 mb-1">E-mail</label>
+                    <input type="email" id="login-email" required autocomplete="email" placeholder="tvuj@email.cz"
+                        class="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400 transition">
+                </div>
+
+                <div>
+                    <div class="flex items-center justify-between mb-1">
+                        <label for="login-password" class="block text-sm font-medium text-slate-300">Heslo</label>
+                        <button type="button" id="forgot-password-btn" class="text-xs text-amber-400 hover:text-amber-300 font-semibold transition">
+                            Zapomenuté heslo?
+                        </button>
+                    </div>
+                    <div class="relative">
+                        <input type="password" id="login-password" required autocomplete="current-password" placeholder="••••••••"
+                            class="w-full px-4 py-2.5 pr-11 rounded-xl bg-slate-950 border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400 transition">
+                        <button type="button" onclick="togglePasswordVisibility('login-password', this)"
+                            class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-base px-1" title="Zobrazit/skrýt heslo">
+                            👁️
+                        </button>
+                    </div>
+                </div>
+
+                <button type="submit" id="login-submit-btn"
+                    class="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-600 to-emerald-500 hover:from-emerald-500 hover:to-emerald-400 text-white font-bold text-base shadow-lg transition transform active:scale-95">
+                    Přihlásit se do Doupěte
+                </button>
+            </form>
+
+            <!-- FORMULÁŘ: REGISTRACE -->
+            <form id="register-form" class="hidden space-y-3.5">
+                <div>
+                    <label for="reg-nickname" class="block text-sm font-medium text-slate-300 mb-1">Přezdívka (3–20 znaků)</label>
+                    <input type="text" id="reg-nickname" required minlength="3" maxlength="20" placeholder="Např. Karel, Honza99..."
+                        class="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400 transition">
+                </div>
+
+                <div>
+                    <label for="reg-email" class="block text-sm font-medium text-slate-300 mb-1">E-mail</label>
+                    <input type="email" id="reg-email" required autocomplete="email" placeholder="tvuj@email.cz"
+                        class="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400 transition">
+                </div>
+
+                <div>
+                    <label for="reg-password" class="block text-sm font-medium text-slate-300 mb-1">Heslo (min. 6 znaků)</label>
+                    <div class="relative">
+                        <input type="password" id="reg-password" required minlength="6" autocomplete="new-password" placeholder="Minimálně 6 znaků"
+                            class="w-full px-4 py-2.5 pr-11 rounded-xl bg-slate-950 border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400 transition">
+                        <button type="button" onclick="togglePasswordVisibility('reg-password', this)"
+                            class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-base px-1" title="Zobrazit/skrýt heslo">
+                            👁️
+                        </button>
+                    </div>
+                    <!-- Indikátor síly hesla -->
+                    <div class="mt-1.5 flex items-center gap-2">
+                        <div class="flex-1 h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                            <div id="password-strength-bar" class="h-full w-0 bg-rose-500 transition-all duration-300"></div>
+                        </div>
+                        <span id="password-strength-text" class="text-[11px] font-semibold text-slate-400 min-w-[60px] text-right"></span>
+                    </div>
+                </div>
+
+                <div>
+                    <label for="reg-password-confirm" class="block text-sm font-medium text-slate-300 mb-1">Potvrzení hesla</label>
+                    <div class="relative">
+                        <input type="password" id="reg-password-confirm" required minlength="6" autocomplete="new-password" placeholder="Zopakuj heslo"
+                            class="w-full px-4 py-2.5 pr-11 rounded-xl bg-slate-950 border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400 transition">
+                        <button type="button" onclick="togglePasswordVisibility('reg-password-confirm', this)"
+                            class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-base px-1" title="Zobrazit/skrýt heslo">
+                            👁️
+                        </button>
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block text-sm font-medium text-slate-300 mb-1.5">Vyber si avatara</label>
+                    <div id="avatar-picker" class="grid grid-cols-6 gap-1.5">
+                        <!-- Avatary vygeneruje JS -->
+                    </div>
+                </div>
+
+                <button type="submit" id="register-submit-btn"
+                    class="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-400 hover:to-yellow-400 text-slate-950 font-bold text-base shadow-lg transition transform active:scale-95">
+                    Vytvořit účet (+10 kreditů)
+                </button>
+            </form>
+
+            <!-- Rychlý vstup do Demo režimu (užitečné v náhledu) -->
+            <div class="mt-4 pt-3 border-t border-slate-800/80 text-center">
+                <button type="button" id="quick-demo-btn"
+                    class="text-xs text-slate-400 hover:text-amber-300 font-semibold transition">
+                    🎮 Nebo vyzkoušet rovnou v Demo náhledu bez registrace
+                </button>
+            </div>
+
+            <p class="text-[11px] text-slate-500 text-center mt-3">
+                🔒 Hesla jsou šifrována přes Firebase Auth a nikdy se neukládají do prohlížeče ani databáze.
+            </p>
+        </div>
+    </div>
+
+    <!-- Hlavní horní navigace -->
+    <header id="main-header" class="hidden sticky top-0 z-30 bg-slate-950/90 backdrop-blur-md border-b border-slate-800/80">
+        <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <!-- Logo -->
+            <div class="flex items-center gap-2.5 cursor-pointer" id="nav-logo">
+                <div class="w-10 h-10 rounded-xl bg-emerald-900/80 border border-emerald-600/40 flex items-center justify-center text-xl shadow">
+                    🎲
+                </div>
+                <div>
+                    <div class="flex items-center gap-2">
+                        <h1 class="text-lg font-extrabold text-white leading-tight">Herní Doupě</h1>
+                        <span id="demo-badge" class="hidden px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40">Demo</span>
+                    </div>
+                    <p class="text-[11px] text-emerald-400 font-medium tracking-wider uppercase">Klub pro kamarády</p>
+                </div>
+            </div>
+
+            <!-- Pravá část: Denní odměna + Kredity + Profil + Odhlásit -->
+            <div class="flex items-center gap-2 sm:gap-3 flex-wrap">
+                <!-- Denní odměna -->
+                <button id="daily-reward-btn"
+                    class="px-3 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-1.5 transition">
+                    <!-- Obsah řeší JS -->
+                </button>
+
+                <!-- Kredity -->
+                <div class="px-3.5 py-2 rounded-xl bg-slate-900 border border-amber-500/40 flex items-center gap-2 gold-glow">
+                    <span class="text-amber-400 text-base">🪙</span>
+                    <span id="header-credits" class="font-extrabold text-amber-300 text-sm sm:text-base">0</span>
+                    <span class="text-xs text-slate-400 hidden sm:inline">kreditů</span>
+                </div>
+
+                <!-- Profil (otevře úpravu profilu) -->
+                <button type="button" id="open-profile-btn" title="Upravit profil"
+                    class="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-slate-700 transition cursor-pointer">
+                    <span id="header-avatar" class="text-lg">😎</span>
+                    <span id="header-nickname" class="text-sm font-semibold text-white max-w-[100px] truncate">Hráč</span>
+                    <span class="text-xs text-slate-400">⚙️</span>
+                </button>
+
+                <!-- Odhlásit se -->
+                <button type="button" id="logout-btn" title="Odhlásit se"
+                    class="px-3 py-2 rounded-xl bg-slate-900 hover:bg-rose-950/80 border border-slate-800 hover:border-rose-700/70 text-slate-300 hover:text-rose-200 text-xs sm:text-sm font-semibold transition">
+                    Odhlásit se
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- HLAVNÍ OBSAH: LOBBY -->
+    <main id="lobby-view" class="hidden flex-1 max-w-7xl w-full mx-auto px-4 py-6 space-y-8">
+
+        <!-- Banner pokud má hráč 0 kreditů -->
+        <div id="zero-credits-banner" class="hidden bg-rose-950/60 border border-rose-700/60 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+                <span class="text-2xl">👀</span>
+                <div>
+                    <h3 class="font-bold text-rose-200">Došly ti kredity!</h3>
+                    <p class="text-sm text-rose-300/90">Nemůžeš si přisednout jako hráč, dokud si zítra nevyzvedneš denní odměnu. Můžeš ale sledovat kamarády jako <strong>Divák</strong>!</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Dva sloupce: Stálé herní stoly (2/3) + Žebříček hráčů (1/3) -->
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+
+            <!-- Stálé herní stoly (2/3 šířky) -->
+            <section class="lg:col-span-2 space-y-5">
+                <div>
+                    <h2 class="text-xl font-extrabold text-white flex items-center gap-2">
+                        <span>🎮</span> Herní stoly Doupěte
+                    </h2>
+                    <p class="text-xs text-slate-400 mt-0.5">Každá hra má svůj jeden stálý stůl. Pokud hra právě probíhá, vstoupíš automaticky jako divák.</p>
+                </div>
+
+                <!-- Aktivní hratelné stoly (dynamicky plněno z Firestore / Demo) -->
+                <div id="fixed-tables-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <!-- Vyplní JS pro table_kostky a table_machacek -->
+                </div>
+
+                <!-- Připravované hry -->
+                <div class="pt-2">
+                    <h3 class="text-sm font-bold text-slate-400 uppercase tracking-wider mb-3">Připravované hry</h3>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <!-- Mariáš -->
+                        <div class="bg-slate-900/60 border border-slate-800 rounded-2xl p-4 opacity-65 select-none">
+                            <div class="flex items-center justify-between mb-2">
+                                <span class="text-2xl grayscale">👑</span>
+                                <span class="px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-slate-800 text-slate-400">Brzy dostupné</span>
+                            </div>
+                            <h3 class="font-bold text-slate-300 text-sm">Mariáš</h3>
+                            <p class="text-xs text-slate-500 mt-1">Hospodská klasika ve třech o kredity.</p>
+                        </div>
+
+                        <!-- Sedma -->
+                        <div class="bg-slate-900/60 border border-slate-800 rounded-2xl p-4 opacity-65 select-none">
+                            <div class="flex items-center justify-between mb-2">
+                                <span class="text-2xl grayscale">7️⃣</span>
+                                <span class="px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-slate-800 text-slate-400">Brzy dostupné</span>
+                            </div>
+                            <h3 class="font-bold text-slate-300 text-sm">Sedma</h3>
+                            <p class="text-xs text-slate-500 mt-1">Rychlá karetní přebíjená v týmech i sólo.</p>
+                        </div>
+
+                        <!-- Poker -->
+                        <div class="bg-slate-900/60 border border-slate-800 rounded-2xl p-4 opacity-65 select-none">
+                            <div class="flex items-center justify-between mb-2">
+                                <span class="text-2xl grayscale">♠️</span>
+                                <span class="px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-slate-800 text-slate-400">Brzy dostupné</span>
+                            </div>
+                            <h3 class="font-bold text-slate-300 text-sm">Poker</h3>
+                            <p class="text-xs text-slate-500 mt-1">Texas Hold'em pro pořádný večerní all-in.</p>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Žebříček hráčů (1/3 šířky) -->
+            <section class="space-y-4">
+                <h2 class="text-xl font-extrabold text-white flex items-center gap-2">
+                    <span>🏆</span> Žebříček Doupěte
+                </h2>
+                <div class="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
+                    <div id="leaderboard-list" class="divide-y divide-slate-800/80 max-h-[520px] overflow-y-auto">
+                        <!-- Vyplní JS -->
+                    </div>
+                </div>
+            </section>
+        </div>
+    </main>
+
+    <!-- HLAVNÍ OBSAH: HERNÍ MÍSTNOST -->
+    <main id="room-view" class="hidden flex-1 max-w-7xl w-full mx-auto px-4 py-4 flex flex-col gap-4">
+
+        <!-- Horní lišta místnosti -->
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3 sm:p-4 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+                <button id="leave-room-btn" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-semibold transition">
+                    ← Lobby
+                </button>
+                <div>
+                    <div class="flex items-center gap-2">
+                        <h2 id="room-title" class="text-lg font-extrabold text-white">Stůl</h2>
+                        <span id="room-game-badge" class="px-2 py-0.5 text-xs font-bold rounded-full bg-emerald-900 text-emerald-300 border border-emerald-700/50">Kostky</span>
+                    </div>
+                    <p class="text-xs text-slate-400">
+                        Sázka: <span id="room-bet-display" class="text-amber-400 font-bold">0</span> kreditů •
+                        Role: <span id="room-my-role" class="font-semibold text-white">Hráč</span>
+                    </p>
+                </div>
+            </div>
+
+            <!-- Pravá část lišty: Přepnutí role + Aktuální Bank (Pot) -->
+            <div class="flex items-center gap-2.5 flex-wrap">
+                <div id="room-role-action-area"></div>
+                <div class="flex items-center gap-3 bg-slate-950 border border-amber-500/40 px-4 py-2 rounded-xl gold-glow">
+                    <span class="text-xs uppercase tracking-wider text-slate-400 font-bold">Bank (Pot)</span>
+                    <span class="text-xl font-black text-amber-400 flex items-center gap-1">
+                        🪙 <span id="room-pot-display">0</span>
+                    </span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Banner pro diváka při rozehrané hře -->
+        <div id="spectator-playing-banner" class="hidden bg-amber-950/70 border border-amber-500/50 rounded-2xl px-4 py-3 flex items-center gap-3">
+            <span class="text-xl">👀</span>
+            <p class="text-xs sm:text-sm text-amber-100 font-medium">
+                <strong>Hra právě probíhá — sleduješ jako divák.</strong> Až kolo skončí, můžeš si přisednout ke stolu.
+            </p>
+        </div>
+
+        <!-- Hlavní plocha: Stůl + Pravý panel (Hráči & Chat) -->
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 flex-1">
+
+            <!-- Smaragdový herní stůl (2/3) -->
+            <div class="lg:col-span-2 game-table rounded-3xl p-4 sm:p-6 flex flex-col justify-between min-h-[440px] relative overflow-hidden">
+
+                <!-- Horní status banner na stole -->
+                <div id="table-status-banner" class="text-center bg-black/40 backdrop-blur-sm border border-white/10 rounded-2xl px-4 py-2.5 mx-auto max-w-xl w-full">
+                    <p id="table-status-text" class="text-sm sm:text-base font-bold text-emerald-100">Čekání na hráče...</p>
+                </div>
+
+                <!-- Střed stolu: Kostky a výsledky -->
+                <div id="table-center-area" class="my-6 flex flex-col items-center justify-center gap-4 flex-1">
+                    <!-- Dynamicky vykresluje JS podle hry (Kostky / Macháček) -->
+                </div>
+
+                <!-- Spodní ovládací panel na stole -->
+                <div id="table-controls-area" class="flex flex-wrap items-center justify-center gap-3 pt-2">
+                    <!-- Dynamická tlačítka (Spustit kolo, Hodit, Věřím/Nevěřím...) -->
+                </div>
+            </div>
+
+            <!-- Pravý sloupec: Hráči u stolu + Diváci + Chat -->
+            <div class="flex flex-col gap-4">
+
+                <!-- Hráči a Diváci -->
+                <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+                    <div class="flex items-center justify-between gap-2">
+                        <h3 class="text-sm font-bold text-slate-300 uppercase tracking-wider">Hráči u stolu (<span id="room-players-count">0</span>/6)</h3>
+                        <button id="add-demo-bot-btn" type="button" onclick="addDemoBot()"
+                            class="hidden px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 text-xs font-bold transition">
+                            + Přidat bota
+                        </button>
+                    </div>
+                    <div id="room-players-list" class="space-y-2 max-h-48 overflow-y-auto">
+                        <!-- Seznam hráčů -->
+                    </div>
+                    <div id="room-spectators-section" class="pt-2 border-t border-slate-800 hidden">
+                        <p class="text-xs font-semibold text-slate-400 mb-1.5">👀 Diváci (<span id="room-spectators-count">0</span>)</p>
+                        <div id="room-spectators-list" class="flex flex-wrap gap-1.5"></div>
+                    </div>
+                </div>
+
+                <!-- Real-time Chat -->
+                <div class="bg-slate-900 border border-slate-800 rounded-2xl flex flex-col flex-1 min-h-[260px] max-h-[380px]">
+                    <div class="px-4 py-2.5 border-b border-slate-800 flex items-center justify-between">
+                        <h3 class="text-sm font-bold text-slate-300">💬 Chat místnosti</h3>
+                    </div>
+                    <div id="chat-messages" class="flex-1 p-3 space-y-2 overflow-y-auto text-sm">
+                        <!-- Zprávy -->
+                    </div>
+                    <form id="chat-form" class="p-2.5 border-t border-slate-800 flex gap-2">
+                        <input type="text" id="chat-input" maxlength="160" placeholder="Napiš zprávu..."
+                            class="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-sm placeholder-slate-500 focus:outline-none focus:border-emerald-500">
+                        <button type="submit" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm transition">
+                            Poslat
+                        </button>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- MODAL: Úprava profilu -->
+    <div id="profile-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 shadow-2xl">
+            <div class="flex items-center justify-between mb-4">
+                <h3 class="text-xl font-extrabold text-white">Nastavení profilu</h3>
+                <button id="close-profile-modal" class="text-slate-400 hover:text-white text-xl font-bold px-2">✕</button>
+            </div>
+            <form id="profile-form" class="space-y-4">
+                <div>
+                    <label for="profile-nickname-input" class="block text-sm font-medium text-slate-300 mb-1">Přezdívka (3–20 znaků)</label>
+                    <input type="text" id="profile-nickname-input" required minlength="3" maxlength="20"
+                        class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white focus:outline-none focus:border-amber-400">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-slate-300 mb-1.5">Avatar</label>
+                    <div id="profile-avatar-picker" class="grid grid-cols-6 gap-1.5">
+                        <!-- Avatary vygeneruje JS -->
+                    </div>
+                </div>
+                <div class="pt-2 flex gap-2">
+                    <button type="button" id="cancel-profile-modal" class="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-sm">Zrušit</button>
+                    <button type="submit" id="save-profile-btn" class="flex-1 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm shadow-lg">Uložit změny</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- FIREBASE & APLIKAČNÍ LOGIKA -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import {
+            getAuth,
+            createUserWithEmailAndPassword,
+            signInWithEmailAndPassword,
+            signOut,
+            sendPasswordResetEmail,
+            signInAnonymously,
+            onAuthStateChanged
+        } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import {
+            getFirestore,
+            doc,
+            getDoc,
+            setDoc,
+            updateDoc,
+            onSnapshot,
+            collection
+        } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // ==========================================
+        // 1. INICIALIZACE FIREBASE (PŘIPRAVENO PRO GITHUB PAGES)
+        // ==========================================
+        // Napojeno na tvůj Firebase projekt "Herna" (herna-5a734)
+        const OWN_FIREBASE_CONFIG = {
+            apiKey: "AIzaSyAYaShya8Tx-tNocvDI3G7N7Z23LeeQh-k",
+            authDomain: "herna-5a734.firebaseapp.com",
+            projectId: "herna-5a734",
+            storageBucket: "herna-5a734.firebasestorage.app",
+            messagingSenderId: "122173272777",
+            appId: "1:122173272777:web:ecc4d2658d1dc3ea8dd318",
+            measurementId: "G-SFWDQVX13H"
+        };
+
+        let firebaseConfig = null;
+        let hasValidFirebase = false;
+        let usingOwnConfig = false;
+        let app = null;
+        let auth = null;
+        let db = null;
+        let appId = typeof __app_id !== 'undefined' ? __app_id : 'herni-doupe-club';
+
+        try {
+            if (OWN_FIREBASE_CONFIG.apiKey && !OWN_FIREBASE_CONFIG.apiKey.startsWith('VLOZ_')) {
+                firebaseConfig = OWN_FIREBASE_CONFIG;
+                hasValidFirebase = true;
+                usingOwnConfig = true;
+            } else if (typeof __firebase_config !== 'undefined' && __firebase_config) {
+                firebaseConfig = typeof __firebase_config === 'string'
+                    ? JSON.parse(__firebase_config)
+                    : __firebase_config;
+                hasValidFirebase = Boolean(firebaseConfig && firebaseConfig.apiKey);
+            }
+
+            if (hasValidFirebase) {
+                app = initializeApp(firebaseConfig);
+                auth = getAuth(app);
+                db = getFirestore(app);
+            }
+        } catch (err) {
+            console.warn("Firebase se nepodařilo inicializovat, je dostupný lokální Demo režim:", err);
+            hasValidFirebase = false;
+        }
+
+        // Firestore cesty (pro vlastní Firebase projekt používáme čisté kořenové kolekce /users a /rooms)
+        const useScopedPaths = !usingOwnConfig && typeof __app_id !== 'undefined';
+        function usersCol() {
+            return useScopedPaths
+                ? collection(db, 'artifacts', appId, 'public', 'data', 'users')
+                : collection(db, 'users');
+        }
+        function userDoc(uid) {
+            return useScopedPaths
+                ? doc(db, 'artifacts', appId, 'public', 'data', 'users', uid)
+                : doc(db, 'users', uid);
+        }
+        function roomsCol() {
+            return useScopedPaths
+                ? collection(db, 'artifacts', appId, 'public', 'data', 'rooms')
+                : collection(db, 'rooms');
+        }
+        function roomDoc(roomId) {
+            return useScopedPaths
+                ? doc(db, 'artifacts', appId, 'public', 'data', 'rooms', roomId)
+                : doc(db, 'rooms', roomId);
+        }
+
+        // ==========================================
+        // 2. GLOBÁLNÍ STAV APLIKACE A KONSTANTY
+        // ==========================================
+        let isLocalDemo = false;       // True pokud běžíme offline/lokálně bez Firebase
+        let currentUser = null;        // { uid, email?, isAnonymous? }
+        let userProfile = null;        // { uid, nickname, avatar, credits, lastDailyClaim, wins, gamesPlayed }
+        let allUsersMap = {};          // uid -> userProfile
+        let currentRoomId = null;      // 'table_kostky' | 'table_machacek' | null
+        let currentRoomData = null;
+        let unsubscribeRoom = null;
+        let unsubscribeUsers = null;
+        let unsubscribeRooms = null;
+        let selectedAvatar = '😎';
+        let profileSelectedAvatar = '😎';
+        let isActionLocked = false;    // Ochrana proti dvojkliku
+        let fixedTablesMap = {};       // Mapa pevných stolů
+        let countdownInterval = null;
+        let botTurnTimeout = null;
+
+        const FIXED_TABLES_CONFIG = [
+            {
+                id: 'table_kostky',
+                name: 'Souboj kostek',
+                gameType: 'kostky',
+                icon: '🎲',
+                desc: 'Hoď 3 kostkami, nejvyšší součet bere celý bank.',
+                defaultBet: 2,
+                accent: 'emerald'
+            },
+            {
+                id: 'table_machacek',
+                name: 'Macháček',
+                gameType: 'machacek',
+                icon: '🃏',
+                desc: 'Klasická česká blafovací hra se 2 kostkami na vyřazování.',
+                defaultBet: 2,
+                accent: 'amber'
+            }
+        ];
+
+        const AVATARS = ['😎', '🤠', '🦊', '🐻', '🦁', '🎩', '🍺', '🔥', '👑', '🧙‍♂️', '🤖', '🐺'];
+
+        // Pořadí hodnot v českém Macháčkovi (od nejnižší 31 po nejvyšší 21 = Macháček)
+        const MACHACEK_ORDER = [
+            31, 32, 41, 42, 43, 51, 52, 53, 54, 61, 62, 63, 64, 65,
+            11, 22, 33, 44, 55, 66, 21
+        ];
+
+        function getTodayStr() {
+            const d = new Date();
+            const y = d.getFullYear();
+            const m = String(d.getMonth() + 1).padStart(2, '0');
+            const day = String(d.getDate()).padStart(2, '0');
+            return `${y}-${m}-${day}`;
+        }
+
+        function getTimeUntilMidnightStr() {
+            const now = new Date();
+            const midnight = new Date(now);
+            midnight.setHours(24, 0, 0, 0);
+            const diffSec = Math.max(0, Math.floor((midnight - now) / 1000));
+            const h = String(Math.floor(diffSec / 3600)).padStart(2, '0');
+            const m = String(Math.floor((diffSec % 3600) / 60)).padStart(2, '0');
+            const s = String(diffSec % 60).padStart(2, '0');
+            return `${h}:${m}:${s}`;
+        }
+
+        // ==========================================
+        // 3. DATOVÁ VRSTVA (FIRESTORE NEBO LOKÁLNÍ DEMO)
+        // ==========================================
+        function createDefaultTableData(cfg) {
+            return {
+                id: cfg.id,
+                name: cfg.name,
+                gameType: cfg.gameType,
+                bet: cfg.defaultBet,
+                hostUid: null,
+                status: 'waiting',
+                pot: 0,
+                players: [],
+                spectators: [],
+                gameState: null,
+                chat: [{
+                    sender: 'Systém',
+                    text: `Vítejte u stálého stolu hry ${cfg.name}!`,
+                    time: Date.now(),
+                    system: true
+                }],
+                createdAt: Date.now()
+            };
+        }
+
+        async function readRoom(tableId) {
+            if (isLocalDemo) {
+                return fixedTablesMap[tableId] ? structuredClone(fixedTablesMap[tableId]) : null;
+            }
+            const snap = await getDoc(roomDoc(tableId));
+            return snap.exists() ? { id: snap.id, ...snap.data() } : null;
+        }
+
+        async function writeRoomUpdate(tableId, payload) {
+            if (isLocalDemo) {
+                if (!fixedTablesMap[tableId]) return;
+                fixedTablesMap[tableId] = { ...fixedTablesMap[tableId], ...payload };
+                renderFixedTables();
+                if (currentRoomId === tableId) {
+                    currentRoomData = structuredClone(fixedTablesMap[tableId]);
+                    renderRoomUI();
+                    scheduleDemoBotTurnIfNeeded();
+                }
+                return;
+            }
+            await updateDoc(roomDoc(tableId), payload);
+        }
+
+        async function writeUserUpdate(uid, payload) {
+            if (isLocalDemo) {
+                if (!allUsersMap[uid]) return;
+                allUsersMap[uid] = { ...allUsersMap[uid], ...payload };
+                if (currentUser && uid === currentUser.uid) {
+                    userProfile = allUsersMap[uid];
+                    updateHeaderUI();
+                    renderFixedTables();
+                }
+                renderLeaderboard(Object.values(allUsersMap));
+                return;
+            }
+            await updateDoc(userDoc(uid), payload);
+        }
+
+        async function readUser(uid) {
+            if (isLocalDemo) {
+                return allUsersMap[uid] ? { ...allUsersMap[uid] } : null;
+            }
+            const snap = await getDoc(userDoc(uid));
+            return snap.exists() ? { uid: snap.id, ...snap.data() } : null;
+        }
+
+        // ==========================================
+        // 4. POMOCNÉ UI FUNKCE (TOAST, ESCAPE, KOSTKY SVG)
+        // ==========================================
+        function escapeHtml(str) {
+            return String(str ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            if (!container) return;
+            const styles = {
+                info: 'bg-slate-900 border-slate-700 text-slate-100',
+                success: 'bg-emerald-950/95 border-emerald-600 text-emerald-100',
+                gold: 'bg-amber-950/95 border-amber-500 text-amber-100',
+                error: 'bg-rose-950/95 border-rose-600 text-rose-100'
+            };
+            const el = document.createElement('div');
+            el.className = `pointer-events-auto px-4 py-3 rounded-xl border shadow-2xl text-sm font-semibold transition-all duration-300 ${styles[type] || styles.info}`;
+            el.textContent = message;
+            container.appendChild(el);
+            setTimeout(() => {
+                el.style.opacity = '0';
+                el.style.transform = 'translateY(-6px)';
+                setTimeout(() => el.remove(), 300);
+            }, 3400);
+        }
+
+        function renderDiceSVG(value, animate = false, sizeClass = 'w-16 h-16 sm:w-20 sm:h-20') {
+            const pipCoords = {
+                1: [[50, 50]],
+                2: [[28, 28], [72, 72]],
+                3: [[28, 28], [50, 50], [72, 72]],
+                4: [[28, 28], [72, 28], [28, 72], [72, 72]],
+                5: [[28, 28], [72, 28], [50, 50], [28, 72], [72, 72]],
+                6: [[28, 24], [72, 24], [28, 50], [72, 50], [28, 76], [72, 76]]
+            };
+            const pips = (pipCoords[value] || pipCoords[1])
+                .map(([cx, cy]) => `<circle cx="${cx}" cy="${cy}" r="9" fill="#0f172a" />`)
+                .join('');
+            return `
+                <svg viewBox="0 0 100 100" class="${sizeClass} ${animate ? 'animate-dice' : ''} drop-shadow-xl">
+                    <rect x="4" y="4" width="92" height="92" rx="18" fill="#f8fafc" stroke="#cbd5e1" stroke-width="4" />
+                    ${pips}
+                </svg>
+            `;
+        }
+
+        function formatMachacekValue(d1, d2) {
+            const high = Math.max(d1, d2);
+            const low = Math.min(d1, d2);
+            return high * 10 + low;
+        }
+
+        function getMachacekRank(val) {
+            return MACHACEK_ORDER.indexOf(Number(val));
+        }
+
+        function getMachacekLabel(val) {
+            const n = Number(val);
+            if (n === 21) return '21 (MACHÁČEK!)';
+            const tens = Math.floor(n / 10);
+            const ones = n % 10;
+            if (tens === ones) return `${n} (Indián ${ones})`;
+            return String(n);
+        }
+
+        window.togglePasswordVisibility = function(inputId, btn) {
+            const input = document.getElementById(inputId);
+            if (!input) return;
+            if (input.type === 'password') {
+                input.type = 'text';
+                btn.textContent = '🙈';
+            } else {
+                input.type = 'password';
+                btn.textContent = '👁️';
+            }
+        };
+
+        // ==========================================
+        // 5. VÝBĚR AVATARŮ A PŘEPÍNÁNÍ AUTH FORMULÁŘŮ
+        // ==========================================
+        function renderAvatarPicker(containerId, activeAvatar, onSelect) {
+            const container = document.getElementById(containerId);
+            if (!container) return;
+            container.innerHTML = AVATARS.map(av => `
+                <button type="button" data-avatar="${av}"
+                    class="h-10 rounded-xl text-xl flex items-center justify-center border transition ${av === activeAvatar
+                        ? 'bg-amber-500/25 border-amber-400 scale-105'
+                        : 'bg-slate-950 border-slate-800 hover:border-slate-600'}">
+                    ${av}
+                </button>
+            `).join('');
+            container.querySelectorAll('button').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    onSelect(btn.dataset.avatar);
+                    renderAvatarPicker(containerId, btn.dataset.avatar, onSelect);
+                });
+            });
+        }
+
+        function switchAuthTab(tab) {
+            const loginBtn = document.getElementById('tab-login-btn');
+            const regBtn = document.getElementById('tab-register-btn');
+            const loginForm = document.getElementById('login-form');
+            const regForm = document.getElementById('register-form');
+            hideAuthError();
+
+            if (tab === 'login') {
+                loginBtn.className = 'py-2 rounded-lg text-sm font-bold transition bg-emerald-600 text-white shadow';
+                regBtn.className = 'py-2 rounded-lg text-sm font-bold transition text-slate-400 hover:text-white';
+                loginForm.classList.remove('hidden');
+                regForm.classList.add('hidden');
+            } else {
+                regBtn.className = 'py-2 rounded-lg text-sm font-bold transition bg-amber-500 text-slate-950 shadow';
+                loginBtn.className = 'py-2 rounded-lg text-sm font-bold transition text-slate-400 hover:text-white';
+                regForm.classList.remove('hidden');
+                loginForm.classList.add('hidden');
+            }
+        }
+
+        function showAuthError(msg, showDemoOption = false) {
+            const box = document.getElementById('auth-error-box');
+            const text = document.getElementById('auth-error-text');
+            const demoArea = document.getElementById('demo-fallback-area');
+            text.textContent = msg;
+            box.classList.remove('hidden');
+            if (showDemoOption) {
+                demoArea.classList.remove('hidden');
+            } else {
+                demoArea.classList.add('hidden');
+            }
+        }
+
+        function hideAuthError() {
+            document.getElementById('auth-error-box').classList.add('hidden');
+            document.getElementById('demo-fallback-area').classList.add('hidden');
+        }
+
+        function mapAuthError(code) {
+            const map = {
+                'auth/invalid-email': 'Zadaný e-mail nemá platný formát.',
+                'auth/user-not-found': 'Účet s tímto e-mailem neexistuje.',
+                'auth/wrong-password': 'Nesprávné heslo.',
+                'auth/invalid-credential': 'Nesprávný e-mail nebo heslo.',
+                'auth/email-already-in-use': 'Tento e-mail je už zaregistrovaný. Zkus se přihlásit.',
+                'auth/weak-password': 'Heslo je příliš slabé (použij alespoň 6 znaků).',
+                'auth/too-many-requests': 'Příliš mnoho pokusů. Zkus to prosím za chvíli.',
+                'auth/operation-not-allowed': 'V tomto náhledu není povoleno přihlášení e-mailem.',
+                'auth/configuration-not-found': 'Firebase Authentication není v projektu ještě zapnutá.',
+                'auth/invalid-api-key': 'Chybí nebo je neplatný Firebase API klíč.'
+            };
+            return map[code] || `Chyba přihlášení (${code || 'neznámá'}).`;
+        }
+
+        function updatePasswordStrength(password) {
+            const bar = document.getElementById('password-strength-bar');
+            const txt = document.getElementById('password-strength-text');
+            if (!password) {
+                bar.style.width = '0%';
+                txt.textContent = '';
+                return;
+            }
+            let score = 0;
+            if (password.length >= 6) score++;
+            if (password.length >= 10) score++;
+            if (/[A-Z]/.test(password) && /[a-z]/.test(password)) score++;
+            if (/[0-9]/.test(password) || /[^A-Za-z0-9]/.test(password)) score++;
+
+            if (score <= 1) {
+                bar.style.width = '30%';
+                bar.className = 'h-full bg-rose-500 transition-all duration-300';
+                txt.textContent = 'Slabé';
+                txt.className = 'text-[11px] font-semibold text-rose-400 min-w-[60px] text-right';
+            } else if (score <= 3) {
+                bar.style.width = '68%';
+                bar.className = 'h-full bg-amber-400 transition-all duration-300';
+                txt.textContent = 'Střední';
+                txt.className = 'text-[11px] font-semibold text-amber-300 min-w-[60px] text-right';
+            } else {
+                bar.style.width = '100%';
+                bar.className = 'h-full bg-emerald-500 transition-all duration-300';
+                txt.textContent = 'Silné';
+                txt.className = 'text-[11px] font-semibold text-emerald-400 min-w-[60px] text-right';
+            }
+        }
+
+        // ==========================================
+        // 6. AUTENTIZACE, REGISTRACE, DEMO REŽIM A PROFIL
+        // ==========================================
+        async function enterDemoMode() {
+            hideAuthError();
+            // Pokud je dostupný Firebase Anonymous Auth, zkusíme nejdříve živý cloudový Demo režim
+            if (hasValidFirebase && auth) {
+                try {
+                    const cred = await signInAnonymously(auth);
+                    const uid = cred.user.uid;
+                    const existing = await getDoc(userDoc(uid));
+                    if (!existing.exists()) {
+                        await setDoc(userDoc(uid), {
+                            nickname: `Host_${uid.slice(0, 4)}`,
+                            avatar: selectedAvatar || '😎',
+                            credits: 10,
+                            lastDailyClaim: getTodayStr(),
+                            wins: 0,
+                            gamesPlayed: 0,
+                            createdAt: Date.now()
+                        });
+                    }
+                    document.getElementById('demo-badge').classList.remove('hidden');
+                    showToast("Vítej v Demo náhledu! Dostal jsi 10 kreditů.", "gold");
+                    return;
+                } catch (err) {
+                    console.warn("Firebase Anonymous Auth není dostupná, přepínám na lokální Demo režim:", err);
+                }
+            }
+
+            // Plně funkční lokální Demo režim (funguje okamžitě bez jakéhokoli serveru)
+            isLocalDemo = true;
+            const demoUid = 'demo_player_1';
+            currentUser = { uid: demoUid, isAnonymous: true };
+            userProfile = {
+                uid: demoUid,
+                nickname: 'Demo Hráč',
+                avatar: selectedAvatar || '😎',
+                credits: 10,
+                lastDailyClaim: '', // Může si rovnou vyzkoušet i denní odměnu
+                wins: 0,
+                gamesPlayed: 0,
+                createdAt: Date.now()
+            };
+
+            allUsersMap = {
+                [demoUid]: userProfile,
+                'bot_karel': { uid: 'bot_karel', nickname: 'Karel (Bot)', avatar: '🤠', credits: 18, lastDailyClaim: getTodayStr(), wins: 4, gamesPlayed: 7, isBot: true },
+                'bot_pepa': { uid: 'bot_pepa', nickname: 'Pepa (Bot)', avatar: '🍺', credits: 14, lastDailyClaim: getTodayStr(), wins: 2, gamesPlayed: 6, isBot: true }
+            };
+
+            fixedTablesMap = {};
+            for (const cfg of FIXED_TABLES_CONFIG) {
+                fixedTablesMap[cfg.id] = createDefaultTableData(cfg);
+            }
+
+            document.getElementById('demo-badge').classList.remove('hidden');
+            document.getElementById('loading-screen').classList.add('hidden');
+            document.getElementById('auth-screen').classList.add('hidden');
+            document.getElementById('main-header').classList.remove('hidden');
+            document.getElementById('lobby-view').classList.remove('hidden');
+
+            updateHeaderUI();
+            renderFixedTables();
+            renderLeaderboard(Object.values(allUsersMap));
+            startMidnightCountdown();
+            showToast("Lokální Demo režim spuštěn! U stolu si můžeš přidat cvičného bota.", "gold");
+        }
+
+        function stopRealtimeListeners() {
+            if (unsubscribeUsers) { unsubscribeUsers(); unsubscribeUsers = null; }
+            if (unsubscribeRooms) { unsubscribeRooms(); unsubscribeRooms = null; }
+            if (unsubscribeRoom) { unsubscribeRoom(); unsubscribeRoom = null; }
+            if (countdownInterval) { clearInterval(countdownInterval); countdownInterval = null; }
+            if (botTurnTimeout) { clearTimeout(botTurnTimeout); botTurnTimeout = null; }
+        }
+
+        async function handleSignedInUser(fbUser) {
+            isLocalDemo = false;
+            currentUser = fbUser;
+
+            try {
+                const snap = await getDoc(userDoc(fbUser.uid));
+                if (!snap.exists()) {
+                    const fallbackNick = fbUser.email ? fbUser.email.split('@')[0].slice(0, 16) : `Hráč_${fbUser.uid.slice(0, 4)}`;
+                    const newProfile = {
+                        nickname: fallbackNick.length >= 3 ? fallbackNick : `Hráč_${fbUser.uid.slice(0, 4)}`,
+                        avatar: selectedAvatar || '😎',
+                        credits: 10,
+                        lastDailyClaim: getTodayStr(),
+                        wins: 0,
+                        gamesPlayed: 0,
+                        createdAt: Date.now()
+                    };
+                    await setDoc(userDoc(fbUser.uid), newProfile);
+                    userProfile = { uid: fbUser.uid, ...newProfile };
+                } else {
+                    userProfile = { uid: fbUser.uid, ...snap.data() };
+                }
+
+                document.getElementById('loading-screen').classList.add('hidden');
+                document.getElementById('auth-screen').classList.add('hidden');
+                document.getElementById('main-header').classList.remove('hidden');
+                document.getElementById('lobby-view').classList.remove('hidden');
+
+                updateHeaderUI();
+                startRealtimeListeners();
+                startMidnightCountdown();
+            } catch (err) {
+                console.error("Chyba načtení profilu:", err);
+                showToast("Nepodařilo se načíst tvůj profil z databáze.", "error");
+            }
+        }
+
+        function showAuthScreen() {
+            stopRealtimeListeners();
+            currentUser = null;
+            userProfile = null;
+            currentRoomId = null;
+            currentRoomData = null;
+            isLocalDemo = false;
+
+            document.getElementById('demo-badge').classList.add('hidden');
+            document.getElementById('loading-screen').classList.add('hidden');
+            document.getElementById('main-header').classList.add('hidden');
+            document.getElementById('lobby-view').classList.add('hidden');
+            document.getElementById('room-view').classList.add('hidden');
+            document.getElementById('auth-screen').classList.remove('hidden');
+        }
+
+        // ==========================================
+        // 7. REAL-TIME LISTENERY A STÁLÉ STOLY
+        // ==========================================
+        function startRealtimeListeners() {
+            ensureFixedTablesExist();
+
+            unsubscribeUsers = onSnapshot(usersCol(), (snapshot) => {
+                const users = [];
+                allUsersMap = {};
+                snapshot.forEach(docSnap => {
+                    const data = { uid: docSnap.id, ...docSnap.data() };
+                    users.push(data);
+                    allUsersMap[docSnap.id] = data;
+                    if (currentUser && docSnap.id === currentUser.uid) {
+                        userProfile = data;
+                        updateHeaderUI();
+                        renderFixedTables();
+                    }
+                });
+                renderLeaderboard(users);
+            }, (err) => console.error("Chyba listeneru uživatelů:", err));
+
+            unsubscribeRooms = onSnapshot(roomsCol(), (snapshot) => {
+                fixedTablesMap = {};
+                snapshot.forEach(docSnap => {
+                    fixedTablesMap[docSnap.id] = { id: docSnap.id, ...docSnap.data() };
+                });
+                renderFixedTables();
+            }, (err) => console.error("Chyba listeneru stolů:", err));
+        }
+
+        async function ensureFixedTablesExist() {
+            if (isLocalDemo) {
+                for (const cfg of FIXED_TABLES_CONFIG) {
+                    if (!fixedTablesMap[cfg.id]) {
+                        fixedTablesMap[cfg.id] = createDefaultTableData(cfg);
+                    }
+                }
+                return;
+            }
+            for (const cfg of FIXED_TABLES_CONFIG) {
+                try {
+                    const snap = await getDoc(roomDoc(cfg.id));
+                    if (!snap.exists()) {
+                        const data = createDefaultTableData(cfg);
+                        delete data.id;
+                        await setDoc(roomDoc(cfg.id), data, { merge: true });
+                    }
+                } catch (err) {
+                    console.error(`Chyba inicializace stolu ${cfg.id}:`, err);
+                }
+            }
+        }
+
+        // ==========================================
+        // 8. HLAVIČKA, DENNÍ ODMĚNA A ŽEBŘÍČEK
+        // ==========================================
+        function updateHeaderUI() {
+            if (!userProfile) return;
+            const credits = userProfile.credits || 0;
+            document.getElementById('header-credits').textContent = credits;
+            document.getElementById('header-avatar').textContent = userProfile.avatar || '😎';
+            document.getElementById('header-nickname').textContent = userProfile.nickname || 'Hráč';
+
+            const zeroBanner = document.getElementById('zero-credits-banner');
+            if (credits <= 0) {
+                zeroBanner.classList.remove('hidden');
+            } else {
+                zeroBanner.classList.add('hidden');
+            }
+
+            updateDailyRewardButton();
+        }
+
+        function updateDailyRewardButton() {
+            const btn = document.getElementById('daily-reward-btn');
+            if (!btn || !userProfile) return;
+            const today = getTodayStr();
+            const claimedToday = userProfile.lastDailyClaim === today;
+
+            if (!claimedToday) {
+                btn.disabled = false;
+                btn.className = 'px-3 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-1.5 transition bg-gradient-to-r from-amber-500 to-yellow-400 hover:from-amber-400 hover:to-yellow-300 text-slate-950 shadow-lg active:scale-95';
+                btn.innerHTML = '<span>🎁</span><span>+10 kreditů dnes</span>';
+            } else {
+                btn.disabled = true;
+                btn.className = 'px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 bg-slate-900 border border-slate-800 text-slate-400 cursor-not-allowed';
+                btn.innerHTML = `<span>⏳</span><span class="hidden sm:inline">Další za</span><span>${getTimeUntilMidnightStr()}</span>`;
+            }
+        }
+
+        function startMidnightCountdown() {
+            if (countdownInterval) clearInterval(countdownInterval);
+            countdownInterval = setInterval(() => {
+                if (userProfile) updateDailyRewardButton();
+            }, 1000);
+        }
+
+        async function claimDailyReward() {
+            if (!currentUser || !userProfile || isActionLocked) return;
+            const today = getTodayStr();
+            if (userProfile.lastDailyClaim === today) {
+                showToast("Dnešní odměnu už jsi vyzvedl. Počkej do půlnoci.", "info");
+                return;
+            }
+            isActionLocked = true;
+            try {
+                const newCredits = (userProfile.credits || 0) + 10;
+                await writeUserUpdate(currentUser.uid, {
+                    credits: newCredits,
+                    lastDailyClaim: today
+                });
+                showToast("🎁 Získal jsi +10 denních kreditů!", "gold");
+            } catch (err) {
+                console.error("Chyba denní odměny:", err);
+                showToast("Nepodařilo se vyzvednout denní odměnu.", "error");
+            } finally {
+                isActionLocked = false;
+            }
+        }
+
+        function renderLeaderboard(users) {
+            const list = document.getElementById('leaderboard-list');
+            if (!list) return;
+            const sorted = [...users].sort((a, b) => (b.credits || 0) - (a.credits || 0) || (b.wins || 0) - (a.wins || 0));
+
+            if (sorted.length === 0) {
+                list.innerHTML = '<p class="p-4 text-sm text-slate-500 text-center">Zatím zde nejsou žádní hráči.</p>';
+                return;
+            }
+
+            list.innerHTML = sorted.map((u, idx) => {
+                const isMe = currentUser && u.uid === currentUser.uid;
+                const medal = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `<span class="text-slate-500 font-bold w-5 text-center">${idx + 1}.</span>`;
+                return `
+                    <div class="px-4 py-3 flex items-center justify-between gap-2 ${isMe ? 'bg-emerald-950/40' : ''}">
+                        <div class="flex items-center gap-2.5 min-w-0">
+                            <span class="text-base shrink-0">${medal}</span>
+                            <span class="text-lg shrink-0">${u.avatar || '😎'}</span>
+                            <div class="min-w-0">
+                                <p class="text-sm font-bold text-white truncate">
+                                    ${escapeHtml(u.nickname || 'Hráč')} ${isMe ? '<span class="text-[10px] text-emerald-400">(ty)</span>' : ''}
+                                </p>
+                                <p class="text-[11px] text-slate-400">Výher: ${u.wins || 0} • Her: ${u.gamesPlayed || 0}</p>
+                            </div>
+                        </div>
+                        <div class="shrink-0 px-2.5 py-1 rounded-lg bg-slate-950 border border-amber-500/30 text-amber-300 font-extrabold text-xs">
+                            🪙 ${u.credits || 0}
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        // ==========================================
+        // 9. VYKRESLENÍ PEVNÝCH STOLŮ V LOBBY
+        // ==========================================
+        function renderFixedTables() {
+            const container = document.getElementById('fixed-tables-grid');
+            if (!container) return;
+
+            container.innerHTML = FIXED_TABLES_CONFIG.map(cfg => {
+                const room = fixedTablesMap[cfg.id];
+                const playersCount = (room?.players || []).length;
+                const specsCount = (room?.spectators || []).length;
+                const bet = room?.bet ?? cfg.defaultBet;
+                const isPlaying = room?.status === 'playing';
+                const isFull = playersCount >= 6;
+                const canAfford = (userProfile?.credits || 0) >= bet;
+
+                const statusBadge = isPlaying
+                    ? `<span class="px-2.5 py-0.5 text-[11px] font-bold uppercase rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40">Probíhá hra</span>`
+                    : `<span class="px-2.5 py-0.5 text-[11px] font-bold uppercase rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">Čeká na hráče</span>`;
+
+                let btnText = 'Připojit se ke stolu';
+                let btnClass = 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg shadow-emerald-950/50';
+                if (isPlaying) {
+                    btnText = '👀 Sledovat hru (probíhá)';
+                    btnClass = 'bg-amber-600 hover:bg-amber-500 text-white shadow-lg';
+                } else if (!canAfford || isFull) {
+                    btnText = '👀 Sledovat jako divák';
+                    btnClass = 'bg-slate-800 hover:bg-slate-700 text-slate-200';
+                }
+
+                const borderAccent = cfg.accent === 'emerald'
+                    ? 'from-emerald-950/90 to-slate-900 border-emerald-700/50 hover:border-emerald-400'
+                    : 'from-amber-950/60 to-slate-900 border-amber-700/50 hover:border-amber-400';
+
+                return `
+                    <div class="bg-gradient-to-br ${borderAccent} border rounded-2xl p-5 flex flex-col justify-between gap-4 transition shadow-xl">
+                        <div class="space-y-2.5">
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="text-3xl">${cfg.icon}</span>
+                                ${statusBadge}
+                            </div>
+                            <div>
+                                <h3 class="font-extrabold text-white text-lg">${cfg.name}</h3>
+                                <p class="text-xs text-slate-400 mt-1">${cfg.desc}</p>
+                            </div>
+                            <div class="flex flex-wrap items-center gap-3 pt-1 text-xs text-slate-300">
+                                <span>👥 Hráči: <strong class="text-white">${playersCount}/6</strong></span>
+                                <span>👀 Diváci: <strong class="text-white">${specsCount}</strong></span>
+                                <span>🪙 Sázka: <strong class="text-amber-400">${bet}</strong></span>
+                            </div>
+                            ${!canAfford && !isPlaying ? `<p class="text-[11px] text-rose-300">Nemáš dost kreditů (${bet} 🪙) — vstoupíš jako divák.</p>` : ''}
+                        </div>
+
+                        <button onclick="joinFixedTable('${cfg.id}')"
+                            class="w-full py-2.5 px-4 rounded-xl text-sm font-bold transition active:scale-95 ${btnClass}">
+                            ${btnText}
+                        </button>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        // ==========================================
+        // 10. PŘIPOJENÍ, PŘISEDNUTÍ A OPUŠTĚNÍ STÁLÉHO STOLU
+        // ==========================================
+        window.joinFixedTable = async function(tableId) {
+            if (!currentUser || !userProfile || isActionLocked) return;
+            isActionLocked = true;
+
+            try {
+                await ensureFixedTablesExist();
+                const room = await readRoom(tableId);
+                if (!room) {
+                    showToast("Stůl se nepodařilo načíst.", "error");
+                    return;
+                }
+                let players = (room.players || []).filter(p => p.uid !== currentUser.uid);
+                let spectators = (room.spectators || []).filter(s => s.uid !== currentUser.uid);
+
+                const isPlaying = room.status === 'playing';
+                const canAfford = (userProfile.credits || 0) >= (room.bet || 2);
+                const hasSeat = players.length < 6;
+
+                // Povinný režim Diváka, pokud hra běží nebo hráč nemá kredity/místo
+                const joinAsPlayer = !isPlaying && canAfford && hasSeat;
+
+                const entry = {
+                    uid: currentUser.uid,
+                    nickname: userProfile.nickname,
+                    avatar: userProfile.avatar || '😎'
+                };
+
+                if (joinAsPlayer) {
+                    players.push(entry);
+                } else {
+                    spectators.push(entry);
+                }
+
+                const newHost = players.length > 0
+                    ? (players.some(p => p.uid === room.hostUid) ? room.hostUid : players[0].uid)
+                    : null;
+
+                const chat = [...(room.chat || []).slice(-39), {
+                    sender: 'Systém',
+                    text: `${userProfile.nickname} se připojil jako ${joinAsPlayer ? 'Hráč' : 'Divák'}.`,
+                    time: Date.now(),
+                    system: true
+                }];
+
+                await writeRoomUpdate(tableId, {
+                    players,
+                    spectators,
+                    hostUid: newHost,
+                    chat
+                });
+
+                if (isPlaying) {
+                    showToast("Hra právě probíhá — vstoupil jsi jako divák.", "gold");
+                } else if (!canAfford) {
+                    showToast("Nemáš dost kreditů na sázku — sleduješ jako divák.", "info");
+                }
+
+                openRoomView(tableId);
+            } catch (err) {
+                console.error("Chyba připojení ke stolu:", err);
+                showToast("Nepodařilo se připojit ke stolu.", "error");
+            } finally {
+                isActionLocked = false;
+            }
+        };
+
+        window.sitDownAtTable = async function() {
+            if (!currentRoomId || !currentRoomData || !currentUser || !userProfile || isActionLocked) return;
+            const room = currentRoomData;
+            if (room.status === 'playing') {
+                showToast("Hra právě probíhá. Počkej na konec kola.", "error");
+                return;
+            }
+            if ((userProfile.credits || 0) < room.bet) {
+                showToast(`Nemáš dost kreditů (${room.bet} 🪙). Počkej do dalšího dne na +10 kreditů.`, "error");
+                return;
+            }
+            if ((room.players || []).length >= 6) {
+                showToast("U stolu je momentálně plno (6/6).", "error");
+                return;
+            }
+
+            isActionLocked = true;
+            try {
+                const players = (room.players || []).filter(p => p.uid !== currentUser.uid);
+                const spectators = (room.spectators || []).filter(s => s.uid !== currentUser.uid);
+                players.push({
+                    uid: currentUser.uid,
+                    nickname: userProfile.nickname,
+                    avatar: userProfile.avatar || '😎'
+                });
+                const newHost = players.some(p => p.uid === room.hostUid) ? room.hostUid : players[0].uid;
+                const chat = [...(room.chat || []).slice(-39), {
+                    sender: 'Systém',
+                    text: `${userProfile.nickname} si přisedl ke stolu.`,
+                    time: Date.now(),
+                    system: true
+                }];
+                await writeRoomUpdate(currentRoomId, { players, spectators, hostUid: newHost, chat });
+            } catch (err) {
+                console.error("Chyba přisednutí:", err);
+            } finally {
+                isActionLocked = false;
+            }
+        };
+
+        window.stepDownToSpectator = async function() {
+            if (!currentRoomId || !currentRoomData || !currentUser || !userProfile || isActionLocked) return;
+            const room = currentRoomData;
+            if (room.status === 'playing') return;
+
+            isActionLocked = true;
+            try {
+                const players = (room.players || []).filter(p => p.uid !== currentUser.uid);
+                const spectators = (room.spectators || []).filter(s => s.uid !== currentUser.uid);
+                spectators.push({
+                    uid: currentUser.uid,
+                    nickname: userProfile.nickname,
+                    avatar: userProfile.avatar || '😎'
+                });
+                const newHost = players.length > 0
+                    ? (players.some(p => p.uid === room.hostUid) ? room.hostUid : players[0].uid)
+                    : null;
+                const chat = [...(room.chat || []).slice(-39), {
+                    sender: 'Systém',
+                    text: `${userProfile.nickname} odstoupil mezi diváky.`,
+                    time: Date.now(),
+                    system: true
+                }];
+                await writeRoomUpdate(currentRoomId, { players, spectators, hostUid: newHost, chat });
+            } catch (err) {
+                console.error("Chyba odstoupení:", err);
+            } finally {
+                isActionLocked = false;
+            }
+        };
+
+        window.changeTableBet = async function(newBet) {
+            if (!currentRoomId || !currentRoomData || !currentUser || isActionLocked) return;
+            const room = currentRoomData;
+            if (room.hostUid !== currentUser.uid || room.status === 'playing') return;
+
+            isActionLocked = true;
+            try {
+                await writeRoomUpdate(currentRoomId, { bet: Number(newBet) });
+            } catch (err) {
+                console.error("Chyba změny sázky:", err);
+            } finally {
+                isActionLocked = false;
+            }
+        };
+
+        // Přidání cvičného bota v lokálním Demo režimu (pro vyzkoušení her sólo)
+        window.addDemoBot = async function() {
+            if (!isLocalDemo || !currentRoomId || !currentRoomData) return;
+            if (currentRoomData.status === 'playing') {
+                showToast("Bota lze přidat jen před začátkem kola.", "info");
+                return;
+            }
+            const botPool = Object.values(allUsersMap).filter(u => u.isBot);
+            const seatedIds = new Set((currentRoomData.players || []).map(p => p.uid));
+            const availableBot = botPool.find(b => !seatedIds.has(b.uid));
+            if (!availableBot) {
+                showToast("Všichni cviční boti už sedí u stolu.", "info");
+                return;
+            }
+            const players = [...(currentRoomData.players || []), {
+                uid: availableBot.uid,
+                nickname: availableBot.nickname,
+                avatar: availableBot.avatar
+            }];
+            const hostUid = currentRoomData.hostUid || players[0].uid;
+            const chat = [...(currentRoomData.chat || []).slice(-39), {
+                sender: 'Systém',
+                text: `${availableBot.nickname} si přisedl ke stolu.`,
+                time: Date.now(),
+                system: true
+            }];
+            await writeRoomUpdate(currentRoomId, { players, hostUid, chat });
+        };
+
+        function openRoomView(roomId) {
+            currentRoomId = roomId;
+            document.getElementById('lobby-view').classList.add('hidden');
+            document.getElementById('room-view').classList.remove('hidden');
+
+            if (isLocalDemo) {
+                currentRoomData = structuredClone(fixedTablesMap[roomId]);
+                renderRoomUI();
+                return;
+            }
+
+            if (unsubscribeRoom) unsubscribeRoom();
+            unsubscribeRoom = onSnapshot(roomDoc(roomId), (snap) => {
+                if (!snap.exists()) {
+                    leaveRoomLocal();
+                    return;
+                }
+                currentRoomData = { id: snap.id, ...snap.data() };
+                renderRoomUI();
+            }, (err) => {
+                console.error("Chyba sledování stolu:", err);
+            });
+        }
+
+        function leaveRoomLocal() {
+            if (unsubscribeRoom) {
+                unsubscribeRoom();
+                unsubscribeRoom = null;
+            }
+            if (botTurnTimeout) {
+                clearTimeout(botTurnTimeout);
+                botTurnTimeout = null;
+            }
+            currentRoomId = null;
+            currentRoomData = null;
+            document.getElementById('room-view').classList.add('hidden');
+            document.getElementById('lobby-view').classList.remove('hidden');
+        }
+
+        async function leaveRoom() {
+            if (!currentRoomId || !currentRoomData || !currentUser) {
+                leaveRoomLocal();
+                return;
+            }
+            const rId = currentRoomId;
+            const room = currentRoomData;
+            leaveRoomLocal();
+
+            try {
+                const players = (room.players || []).filter(p => p.uid !== currentUser.uid);
+                const spectators = (room.spectators || []).filter(s => s.uid !== currentUser.uid);
+                const newHost = players.length > 0
+                    ? (players.some(p => p.uid === room.hostUid) ? room.hostUid : players[0].uid)
+                    : null;
+
+                const chat = [...(room.chat || []).slice(-39), {
+                    sender: 'Systém',
+                    text: `${userProfile.nickname} opustil stůl.`,
+                    time: Date.now(),
+                    system: true
+                }];
+
+                const updatePayload = {
+                    players,
+                    spectators,
+                    hostUid: newHost,
+                    chat
+                };
+
+                // Pokud nezůstali žádní hráči, nebo v běžící hře zbyl poslední hráč
+                if (players.length === 0) {
+                    updatePayload.status = 'waiting';
+                    updatePayload.pot = 0;
+                    updatePayload.gameState = null;
+                } else if (room.status === 'playing' && players.length === 1) {
+                    const survivor = players[0];
+                    const survivorData = await readUser(survivor.uid);
+                    if (survivorData && (room.pot || 0) > 0) {
+                        await writeUserUpdate(survivor.uid, {
+                            credits: (survivorData.credits || 0) + (room.pot || 0),
+                            wins: (survivorData.wins || 0) + 1
+                        });
+                    }
+                    updatePayload.status = 'round_end';
+                    updatePayload.gameState = {
+                        ...(room.gameState || {}),
+                        summaryText: `🏆 ${survivor.nickname} vyhrává bank ${room.pot || 0} 🪙 (soupeř opustil stůl)!`,
+                        lastRevealMessage: `${survivor.nickname} zůstal u stolu poslední a bere celý bank.`
+                    };
+                }
+
+                await writeRoomUpdate(rId, updatePayload);
+            } catch (err) {
+                console.error("Chyba při opuštění stolu:", err);
+            }
+        }
+
+        // ==========================================
+        // 11. VYKRESLENÍ MÍSTNOSTI A OVLÁDÁNÍ STOLU
+        // ==========================================
+        function renderRoomUI() {
+            const room = currentRoomData;
+            if (!room || !currentUser) return;
+
+            const isPlayer = (room.players || []).some(p => p.uid === currentUser.uid);
+            const isHost = room.hostUid === currentUser.uid && isPlayer;
+            const isPlaying = room.status === 'playing';
+            const canAfford = (userProfile?.credits || 0) >= (room.bet || 2);
+
+            document.getElementById('room-title').textContent = room.name;
+            document.getElementById('room-game-badge').textContent = room.gameType === 'machacek' ? '🃏 Macháček' : '🎲 Kostky';
+            document.getElementById('room-bet-display').textContent = room.bet;
+            document.getElementById('room-pot-display').textContent = room.pot || 0;
+            document.getElementById('room-my-role').textContent = isPlayer ? (isHost ? 'Hráč (Správce stolu)' : 'Hráč') : '👀 Divák';
+
+            // Tlačítko pro přidání bota v lokálním Demo režimu
+            const addBotBtn = document.getElementById('add-demo-bot-btn');
+            if (isLocalDemo && !isPlaying) {
+                addBotBtn.classList.remove('hidden');
+            } else {
+                addBotBtn.classList.add('hidden');
+            }
+
+            // Banner pro diváka při rozehrané hře
+            const specBanner = document.getElementById('spectator-playing-banner');
+            if (!isPlayer && isPlaying) {
+                specBanner.classList.remove('hidden');
+            } else {
+                specBanner.classList.add('hidden');
+            }
+
+            // Tlačítko pro přisednutí / odstoupení
+            const roleActionArea = document.getElementById('room-role-action-area');
+            if (!isPlaying) {
+                if (isPlayer) {
+                    roleActionArea.innerHTML = `
+                        <button onclick="stepDownToSpectator()" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs sm:text-sm font-semibold transition">
+                            👀 Odstoupit do diváků
+                        </button>
+                    `;
+                } else if (canAfford && (room.players || []).length < 6) {
+                    roleActionArea.innerHTML = `
+                        <button onclick="sitDownAtTable()" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-bold shadow transition">
+                            🪑 Přisednout k další hře
+                        </button>
+                    `;
+                } else {
+                    roleActionArea.innerHTML = `
+                        <button disabled title="Nemáš dost kreditů — počkej do dalšího dne na +10 kreditů"
+                            class="px-3 py-2 rounded-xl bg-slate-800/80 text-slate-500 text-xs font-semibold cursor-not-allowed">
+                            ${!canAfford ? '🔒 Nedostatek kreditů (čekej na zítřek)' : '🔒 Stůl je plný'}
+                        </button>
+                    `;
+                }
+            } else {
+                roleActionArea.innerHTML = '';
+            }
+
+            // Seznam hráčů u stolu
+            const players = room.players || [];
+            document.getElementById('room-players-count').textContent = players.length;
+            const playersList = document.getElementById('room-players-list');
+            const gs = room.gameState || {};
+
+            if (players.length === 0) {
+                playersList.innerHTML = '<p class="text-xs text-slate-500 text-center py-2">U stolu zatím nikdo nesedí.</p>';
+            } else {
+                playersList.innerHTML = players.map(p => {
+                    const liveUser = allUsersMap[p.uid];
+                    const pCredits = liveUser ? liveUser.credits : '—';
+                    const isTurn = isPlaying && gs.activePlayerUid === p.uid;
+                    const isEliminated = isPlaying && room.gameType === 'machacek' && Array.isArray(gs.aliveUids) && !gs.aliveUids.includes(p.uid);
+                    const crown = room.hostUid === p.uid ? '<span title="Správce stolu" class="text-amber-400 text-xs">👑</span>' : '';
+                    return `
+                        <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border ${isTurn
+                            ? 'bg-emerald-950/70 border-emerald-500/70'
+                            : isEliminated
+                                ? 'bg-slate-950/40 border-slate-800 opacity-50'
+                                : 'bg-slate-950/80 border-slate-800'}">
+                            <div class="flex items-center gap-2 min-w-0">
+                                <span class="text-lg">${p.avatar || '😎'}</span>
+                                <span class="text-sm font-semibold text-white truncate ${isEliminated ? 'line-through text-slate-400' : ''}">${escapeHtml(p.nickname)}</span>
+                                ${crown}
+                                ${isTurn ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-600 text-white font-bold">Na tahu</span>' : ''}
+                                ${isEliminated ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-rose-900/70 text-rose-300 font-bold">Venku</span>' : ''}
+                            </div>
+                            <span class="text-xs font-bold text-amber-300 shrink-0">🪙 ${pCredits}</span>
+                        </div>
+                    `;
+                }).join('');
+            }
+
+            // Seznam diváků
+            const spectators = room.spectators || [];
+            const specSection = document.getElementById('room-spectators-section');
+            const specList = document.getElementById('room-spectators-list');
+            document.getElementById('room-spectators-count').textContent = spectators.length;
+            if (spectators.length > 0) {
+                specSection.classList.remove('hidden');
+                specList.innerHTML = spectators.map(s => `
+                    <span class="px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-300">
+                        ${s.avatar || '👀'} ${escapeHtml(s.nickname)}
+                    </span>
+                `).join('');
+            } else {
+                specSection.classList.add('hidden');
+            }
+
+            // Chat
+            const chatBox = document.getElementById('chat-messages');
+            chatBox.innerHTML = (room.chat || []).map(msg => {
+                if (msg.system) {
+                    return `<div class="text-center text-[11px] text-slate-400 italic py-0.5">— ${escapeHtml(msg.text)} —</div>`;
+                }
+                const roleTag = msg.role === 'Divák'
+                    ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 ml-1">Divák</span>`
+                    : `<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 ml-1">Hráč</span>`;
+                return `
+                    <div class="bg-slate-950/60 rounded-xl px-3 py-1.5">
+                        <span class="font-bold text-emerald-400 text-xs">${msg.avatar || ''} ${escapeHtml(msg.sender)}</span>${roleTag}
+                        <span class="text-slate-200 text-xs ml-1.5 break-words">${escapeHtml(msg.text)}</span>
+                    </div>
+                `;
+            }).join('');
+            chatBox.scrollTop = chatBox.scrollHeight;
+
+            // Vykreslení herního stolu podle typu hry
+            if (room.gameType === 'kostky') {
+                renderKostkyTable(room, isPlayer, isHost);
+            } else {
+                renderMachacekTable(room, isPlayer, isHost);
+            }
+        }
+
+        function renderHostPreGameControls(room, isHost, buttonLabel) {
+            const count = (room.players || []).length;
+            if (!isHost) {
+                return `<p class="text-xs text-emerald-200/75">Čeká se, až správce stolu spustí hru...</p>`;
+            }
+            const betButtons = [2, 5, 10, 20].map(val => `
+                <button onclick="changeTableBet(${val})"
+                    class="px-3 py-1.5 rounded-lg text-xs font-bold border transition ${room.bet === val
+                        ? 'border-amber-400 bg-amber-500/25 text-amber-300'
+                        : 'border-white/15 bg-black/30 text-slate-300 hover:border-white/30'}">
+                    ${val} 🪙
+                </button>
+            `).join('');
+
+            return `
+                <div class="flex flex-col items-center gap-3 w-full">
+                    <div class="flex items-center gap-2 flex-wrap justify-center">
+                        <span class="text-xs text-emerald-200/80 font-semibold">Sázka do kola:</span>
+                        ${betButtons}
+                    </div>
+                    <button onclick="startGameRound()" ${count < 2 ? 'disabled' : ''}
+                        class="px-6 py-3 rounded-2xl font-extrabold text-base shadow-xl transition ${count < 2
+                            ? 'bg-slate-700 text-slate-400 cursor-not-allowed'
+                            : 'bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-400 hover:to-yellow-400 text-slate-950 active:scale-95'}">
+                        ${buttonLabel} (${room.bet} 🪙)
+                    </button>
+                </div>
+            `;
+        }
+
+        // ==========================================
+        // 12. SPUŠTĚNÍ KOLA (SPOLEČNÉ PRO OBĚ HRY)
+        // ==========================================
+        window.startGameRound = async function() {
+            if (!currentRoomId || !currentRoomData || !currentUser || isActionLocked) return;
+            const room = currentRoomData;
+            if (room.hostUid !== currentUser.uid || room.status === 'playing') return;
+
+            isActionLocked = true;
+            try {
+                const bet = room.bet || 2;
+                const seated = room.players || [];
+                const eligiblePlayers = [];
+                const movedToSpec = [...(room.spectators || [])];
+                const chat = [...(room.chat || []).slice(-35)];
+
+                // Ověříme kredity všech sedících hráčů
+                for (const p of seated) {
+                    const uData = await readUser(p.uid);
+                    const credits = uData?.credits || 0;
+                    if (credits >= bet) {
+                        eligiblePlayers.push({ ...p, currentCredits: credits, gamesPlayed: uData?.gamesPlayed || 0 });
+                    } else {
+                        movedToSpec.push({ uid: p.uid, nickname: p.nickname, avatar: p.avatar });
+                        chat.push({
+                            sender: 'Systém',
+                            text: `${p.nickname} nemá dost kreditů (${bet} 🪙) a přesouvá se mezi diváky.`,
+                            time: Date.now(),
+                            system: true
+                        });
+                    }
+                }
+
+                if (eligiblePlayers.length < 2) {
+                    showToast("Ke spuštění hry musí mít alespoň 2 hráči dost kreditů na sázku!", "error");
+                    const cleanPlayers = eligiblePlayers.map(({ uid, nickname, avatar }) => ({ uid, nickname, avatar }));
+                    await writeRoomUpdate(currentRoomId, {
+                        players: cleanPlayers,
+                        spectators: movedToSpec,
+                        hostUid: cleanPlayers[0]?.uid || null,
+                        chat
+                    });
+                    return;
+                }
+
+                // Odečteme sázky do banku
+                const pot = eligiblePlayers.length * bet;
+                for (const p of eligiblePlayers) {
+                    await writeUserUpdate(p.uid, {
+                        credits: p.currentCredits - bet,
+                        gamesPlayed: p.gamesPlayed + 1
+                    });
+                }
+
+                const cleanPlayers = eligiblePlayers.map(({ uid, nickname, avatar }) => ({ uid, nickname, avatar }));
+                const firstUid = cleanPlayers[0].uid;
+
+                let gameState;
+                if (room.gameType === 'kostky') {
+                    gameState = {
+                        activePlayerUid: firstUid,
+                        rolls: {}, // uid -> { dice: [d1, d2, d3], sum }
+                        lastRollUid: null,
+                        winnerUids: [],
+                        summaryText: ''
+                    };
+                } else {
+                    gameState = {
+                        aliveUids: cleanPlayers.map(p => p.uid),
+                        activePlayerUid: firstUid,
+                        phase: 'roll', // 'roll' | 'choose' | 'declare'
+                        pendingRoll: null,
+                        actualRoll: null,
+                        actualValue: null,
+                        declaredValue: null,
+                        lastDeclarerUid: null,
+                        lastRevealMessage: '',
+                        summaryText: ''
+                    };
+                }
+
+                chat.push({
+                    sender: 'Systém',
+                    text: `Kolo začalo! V banku je ${pot} kreditů (${eligiblePlayers.length} hráčů × ${bet} 🪙).`,
+                    time: Date.now(),
+                    system: true
+                });
+
+                await writeRoomUpdate(currentRoomId, {
+                    status: 'playing',
+                    pot,
+                    players: cleanPlayers,
+                    spectators: movedToSpec,
+                    hostUid: cleanPlayers.some(p => p.uid === room.hostUid) ? room.hostUid : cleanPlayers[0].uid,
+                    gameState,
+                    chat
+                });
+            } catch (err) {
+                console.error("Chyba startu kola:", err);
+                showToast("Nepodařilo se spustit kolo.", "error");
+            } finally {
+                isActionLocked = false;
+            }
+        };
+
+        // ==========================================
+        // 13. HRA 1: KOSTKY (SOUBOJ KOSTEK)
+        // ==========================================
+        function renderKostkyTable(room, isPlayer, isHost) {
+            const statusText = document.getElementById('table-status-text');
+            const center = document.getElementById('table-center-area');
+            const controls = document.getElementById('table-controls-area');
+
+            if (room.status === 'waiting') {
+                const count = (room.players || []).length;
+                statusText.textContent = count < 2
+                    ? 'Čekání na alespoň 2 hráče u stolu...'
+                    : 'Všichni připraveni! Správce stolu může spustit hru.';
+
+                center.innerHTML = `
+                    <div class="flex gap-3 opacity-80">
+                        ${renderDiceSVG(6, false, 'w-14 h-14')}
+                        ${renderDiceSVG(5, false, 'w-14 h-14')}
+                        ${renderDiceSVG(6, false, 'w-14 h-14')}
+                    </div>
+                    <p class="text-emerald-200/80 text-sm text-center max-w-md">
+                        Každý hráč hodí 3 kostkami. Nejvyšší součet vyhrává celý bank!
+                    </p>
+                `;
+
+                controls.innerHTML = renderHostPreGameControls(room, isHost, '🎲 Spustit hru');
+                return;
+            }
+
+            const gs = room.gameState || {};
+            const players = room.players || [];
+            const rolls = gs.rolls || {};
+
+            if (room.status === 'playing') {
+                const activePlayer = players.find(p => p.uid === gs.activePlayerUid);
+                const isMyTurn = isPlayer && gs.activePlayerUid === currentUser.uid;
+                statusText.textContent = isMyTurn
+                    ? '🎲 Jsi na tahu! Hoď svými 3 kostkami.'
+                    : `Na tahu je ${activePlayer ? activePlayer.nickname : 'hráč'}...`;
+
+                const lastRoll = gs.lastRollUid ? rolls[gs.lastRollUid] : null;
+                const lastRoller = players.find(p => p.uid === gs.lastRollUid);
+
+                const boardCards = players.map(p => {
+                    const r = rolls[p.uid];
+                    const isActive = p.uid === gs.activePlayerUid;
+                    return `
+                        <div class="px-3.5 py-2.5 rounded-2xl border flex items-center justify-between gap-3 w-full max-w-md ${isActive
+                            ? 'bg-emerald-900/60 border-amber-400/70'
+                            : 'bg-black/35 border-white/10'}">
+                            <div class="flex items-center gap-2">
+                                <span class="text-lg">${p.avatar || '😎'}</span>
+                                <span class="text-sm font-bold text-white">${escapeHtml(p.nickname)}</span>
+                            </div>
+                            ${r
+                                ? `<div class="flex items-center gap-2">
+                                        <span class="text-xs text-slate-300">[${r.dice.join(' + ')}]</span>
+                                        <span class="px-2.5 py-0.5 rounded-lg bg-amber-500/20 text-amber-300 font-black text-sm">${r.sum}</span>
+                                   </div>`
+                                : `<span class="text-xs text-slate-400 italic">${isActive ? 'Hází...' : 'Čeká'}</span>`
+                            }
+                        </div>
+                    `;
+                }).join('');
+
+                center.innerHTML = `
+                    ${lastRoll ? `
+                        <div class="flex flex-col items-center gap-2 mb-2">
+                            <p class="text-xs text-emerald-200 font-semibold">Poslední hod (${escapeHtml(lastRoller?.nickname || '')}): <strong>${lastRoll.sum}</strong></p>
+                            <div class="flex gap-3">
+                                ${lastRoll.dice.map(d => renderDiceSVG(d, true, 'w-14 h-14 sm:w-16 sm:h-16')).join('')}
+                            </div>
+                        </div>
+                    ` : ''}
+                    <div class="w-full flex flex-col items-center gap-2">${boardCards}</div>
+                `;
+
+                if (isMyTurn) {
+                    controls.innerHTML = `
+                        <button onclick="rollKostky()"
+                            class="px-7 py-3.5 rounded-2xl bg-gradient-to-r from-amber-500 to-yellow-400 hover:from-amber-400 hover:to-yellow-300 text-slate-950 font-black text-base shadow-2xl transition transform active:scale-95">
+                            🎲 Hodit 3 kostkami!
+                        </button>
+                    `;
+                } else {
+                    controls.innerHTML = `<p class="text-xs text-emerald-200/75">${isPlayer ? 'Počkej na svůj tah...' : 'Sleduješ hru jako divák.'}</p>`;
+                }
+                return;
+            }
+
+            if (room.status === 'round_end') {
+                statusText.textContent = gs.summaryText || 'Kolo skončilo!';
+                const winnerSet = new Set(gs.winnerUids || []);
+
+                const resultsHtml = players.map(p => {
+                    const r = rolls[p.uid];
+                    const isWin = winnerSet.has(p.uid);
+                    return `
+                        <div class="px-4 py-2.5 rounded-2xl border flex items-center justify-between gap-3 w-full max-w-md ${isWin
+                            ? 'bg-amber-500/20 border-amber-400 shadow-lg'
+                            : 'bg-black/35 border-white/10'}">
+                            <div class="flex items-center gap-2">
+                                <span class="text-lg">${isWin ? '🏆' : (p.avatar || '😎')}</span>
+                                <span class="text-sm font-bold ${isWin ? 'text-amber-200' : 'text-white'}">${escapeHtml(p.nickname)}</span>
+                            </div>
+                            ${r
+                                ? `<div class="flex items-center gap-2">
+                                        <span class="text-xs text-slate-300">[${r.dice.join(' + ')}]</span>
+                                        <span class="px-2.5 py-0.5 rounded-lg ${isWin ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-200'} font-black text-sm">${r.sum}</span>
+                                   </div>`
+                                : '<span class="text-xs text-slate-400">—</span>'
+                            }
+                        </div>
+                    `;
+                }).join('');
+
+                center.innerHTML = `<div class="w-full flex flex-col items-center gap-2">${resultsHtml}</div>`;
+                controls.innerHTML = renderHostPreGameControls(room, isHost, '🔄 Další kolo');
+            }
+        }
+
+        async function executeKostkyRollFor(rollerUid) {
+            if (!currentRoomId || !currentRoomData) return;
+            const room = currentRoomData;
+            const gs = room.gameState || {};
+            if (room.status !== 'playing' || gs.activePlayerUid !== rollerUid) return;
+
+            const d1 = Math.floor(Math.random() * 6) + 1;
+            const d2 = Math.floor(Math.random() * 6) + 1;
+            const d3 = Math.floor(Math.random() * 6) + 1;
+            const sum = d1 + d2 + d3;
+
+            const rolls = { ...(gs.rolls || {}), [rollerUid]: { dice: [d1, d2, d3], sum } };
+            const players = room.players || [];
+            const roller = players.find(p => p.uid === rollerUid);
+            const nextPlayer = players.find(p => !rolls[p.uid]);
+
+            const chat = [...(room.chat || []).slice(-35), {
+                sender: 'Systém',
+                text: `${roller?.nickname || 'Hráč'} hodil [${d1}, ${d2}, ${d3}] = ${sum}.`,
+                time: Date.now(),
+                system: true
+            }];
+
+            if (nextPlayer) {
+                await writeRoomUpdate(currentRoomId, {
+                    gameState: {
+                        ...gs,
+                        rolls,
+                        lastRollUid: rollerUid,
+                        activePlayerUid: nextPlayer.uid
+                    },
+                    chat
+                });
+                return;
+            }
+
+            // Všichni odházeli — vyhodnocení vítězů
+            let maxSum = -1;
+            let winnerUids = [];
+            for (const p of players) {
+                const s = rolls[p.uid]?.sum ?? -1;
+                if (s > maxSum) {
+                    maxSum = s;
+                    winnerUids = [p.uid];
+                } else if (s === maxSum) {
+                    winnerUids.push(p.uid);
+                }
+            }
+
+            const pot = room.pot || 0;
+            const baseShare = Math.floor(pot / winnerUids.length);
+            const remainder = pot % winnerUids.length;
+
+            for (let i = 0; i < winnerUids.length; i++) {
+                const wUid = winnerUids[i];
+                const share = baseShare + (i === 0 ? remainder : 0);
+                const uData = await readUser(wUid);
+                if (uData) {
+                    await writeUserUpdate(wUid, {
+                        credits: (uData.credits || 0) + share,
+                        wins: (uData.wins || 0) + 1
+                    });
+                }
+            }
+
+            const winnerNames = winnerUids
+                .map(uid => players.find(p => p.uid === uid)?.nickname || 'Hráč')
+                .join(' & ');
+
+            const summaryText = winnerUids.length === 1
+                ? `🏆 ${winnerNames} vyhrává celý bank ${pot} 🪙 se součtem ${maxSum}!`
+                : `🤝 Remíza (${maxSum})! ${winnerNames} si dělí bank ${pot} 🪙!`;
+
+            chat.push({
+                sender: 'Systém',
+                text: summaryText,
+                time: Date.now(),
+                system: true
+            });
+
+            await writeRoomUpdate(currentRoomId, {
+                status: 'round_end',
+                gameState: {
+                    ...gs,
+                    rolls,
+                    lastRollUid: rollerUid,
+                    activePlayerUid: null,
+                    winnerUids,
+                    summaryText
+                },
+                chat
+            });
+        }
+
+        window.rollKostky = async function() {
+            if (!currentUser || isActionLocked) return;
+            isActionLocked = true;
+            try {
+                await executeKostkyRollFor(currentUser.uid);
+            } catch (err) {
+                console.error("Chyba hodu kostkami:", err);
+                showToast("Nepodařilo se hodit kostkami.", "error");
+            } finally {
+                isActionLocked = false;
+            }
+        };
+
+        // ==========================================
+        // 14. HRA 2: MACHÁČEK
+        // ==========================================
+        function renderMachacekTable(room, isPlayer, isHost) {
+            const statusText = document.getElementById('table-status-text');
+            const center = document.getElementById('table-center-area');
+            const controls = document.getElementById('table-controls-area');
+
+            if (room.status === 'waiting') {
+                const count = (room.players || []).length;
+                statusText.textContent = count < 2
+                    ? 'Čekání na alespoň 2 hráče pro Macháčka...'
+                    : 'Stůl je připraven na Macháčka!';
+
+                center.innerHTML = `
+                    <div class="flex gap-4 opacity-85">
+                        ${renderDiceSVG(2, false, 'w-16 h-16')}
+                        ${renderDiceSVG(1, false, 'w-16 h-16')}
+                    </div>
+                    <p class="text-emerald-200/80 text-sm text-center max-w-md">
+                        Hoď tajně 2 kostkami, nahlásit musíš víc než předchozí hráč — nebo můžeš blafovat! Poslední hráč v kole bere bank.
+                    </p>
+                `;
+
+                controls.innerHTML = renderHostPreGameControls(room, isHost, '🃏 Spustit Macháčka');
+                return;
+            }
+
+            const gs = room.gameState || {};
+            const players = room.players || [];
+
+            if (room.status === 'playing') {
+                const activePlayer = players.find(p => p.uid === gs.activePlayerUid);
+                const lastDeclarer = players.find(p => p.uid === gs.lastDeclarerUid);
+                const isMyTurn = isPlayer && gs.activePlayerUid === currentUser.uid;
+
+                if (isMyTurn) {
+                    if (gs.phase === 'choose') {
+                        statusText.textContent = `🤔 ${lastDeclarer?.nickname || 'Soupeř'} hlásí ${getMachacekLabel(gs.declaredValue)}. Věříš mu?`;
+                    } else if (gs.phase === 'declare') {
+                        statusText.textContent = '🤫 Podívej se na své kostky a nahlas hodnotu (nebo zablafuj)!';
+                    } else {
+                        statusText.textContent = '🎲 Začínáš nové podkolo — hoď tajně kostkami!';
+                    }
+                } else {
+                    statusText.textContent = `Na tahu je ${activePlayer ? activePlayer.nickname : 'hráč'}...`;
+                }
+
+                const revealBox = gs.lastRevealMessage
+                    ? `<div class="px-4 py-2 rounded-xl bg-amber-950/70 border border-amber-500/40 text-amber-200 text-xs text-center max-w-md">${escapeHtml(gs.lastRevealMessage)}</div>`
+                    : '';
+
+                const declaredBox = gs.declaredValue
+                    ? `
+                        <div class="bg-black/45 border border-amber-400/40 rounded-2xl px-6 py-4 text-center shadow-xl">
+                            <p class="text-xs uppercase tracking-wider text-slate-400 font-bold">Nahlášeno hráčem ${escapeHtml(lastDeclarer?.nickname || '')}</p>
+                            <p class="text-3xl sm:text-4xl font-black text-amber-300 mt-1">${getMachacekLabel(gs.declaredValue)}</p>
+                        </div>
+                    `
+                    : `
+                        <div class="bg-black/35 border border-white/10 rounded-2xl px-6 py-4 text-center">
+                            <p class="text-xs uppercase tracking-wider text-emerald-300 font-bold">Nový rozhoz</p>
+                            <p class="text-sm text-slate-300 mt-1">Zatím nebyla nahlášena žádná hodnota.</p>
+                        </div>
+                    `;
+
+                let secretDiceHtml = '';
+                if (isMyTurn && gs.phase === 'declare' && Array.isArray(gs.pendingRoll)) {
+                    const actualVal = formatMachacekValue(gs.pendingRoll[0], gs.pendingRoll[1]);
+                    secretDiceHtml = `
+                        <div class="bg-emerald-950/90 border border-emerald-400/60 rounded-2xl p-4 flex flex-col items-center gap-2 shadow-2xl">
+                            <p class="text-xs font-bold text-emerald-300 uppercase tracking-wider">🔒 Tvůj tajný hod (vidíš jen ty)</p>
+                            <div class="flex gap-3">
+                                ${renderDiceSVG(gs.pendingRoll[0], true, 'w-14 h-14 sm:w-16 sm:h-16')}
+                                ${renderDiceSVG(gs.pendingRoll[1], true, 'w-14 h-14 sm:w-16 sm:h-16')}
+                            </div>
+                            <p class="text-sm font-extrabold text-white">Hodil jsi: <span class="text-amber-300">${getMachacekLabel(actualVal)}</span></p>
+                        </div>
+                    `;
+                }
+
+                center.innerHTML = `${revealBox}${declaredBox}${secretDiceHtml}`;
+
+                // Ovládání pro Macháčka
+                if (!isMyTurn) {
+                    controls.innerHTML = `<p class="text-xs text-emerald-200/75">${isPlayer ? 'Čekáš na tah soupeře...' : 'Sleduješ Macháčka jako divák.'}</p>`;
+                    return;
+                }
+
+                if (gs.phase === 'roll') {
+                    controls.innerHTML = `
+                        <button onclick="machacekRoll()"
+                            class="px-7 py-3.5 rounded-2xl bg-gradient-to-r from-amber-500 to-yellow-400 hover:from-amber-400 hover:to-yellow-300 text-slate-950 font-black text-base shadow-xl transition active:scale-95">
+                            🎲 Hodit tajně kostkami
+                        </button>
+                    `;
+                } else if (gs.phase === 'choose') {
+                    controls.innerHTML = `
+                        <button onclick="machacekRoll()"
+                            class="px-6 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-sm sm:text-base shadow-xl transition active:scale-95">
+                            👍 Věřím — hodím výš
+                        </button>
+                        <button onclick="machacekDoubt()"
+                            class="px-6 py-3 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-sm sm:text-base shadow-xl transition active:scale-95">
+                            🚨 Nevěřím! Odkrýt
+                        </button>
+                    `;
+                } else if (gs.phase === 'declare') {
+                    const currentRank = gs.declaredValue ? getMachacekRank(gs.declaredValue) : -1;
+                    // Při nahlášeném Macháčkovi (21) může další hráč hlásit opět 21 (přehození Macháčkem)
+                    const validValues = MACHACEK_ORDER.filter((val, idx) =>
+                        gs.declaredValue === 21 ? val === 21 : idx > currentRank
+                    );
+                    const actualVal = Array.isArray(gs.pendingRoll) ? formatMachacekValue(gs.pendingRoll[0], gs.pendingRoll[1]) : null;
+                    const defaultSelection = validValues.includes(actualVal) ? actualVal : validValues[0];
+
+                    const optionsHtml = validValues.map(val => `
+                        <option value="${val}" ${val === defaultSelection ? 'selected' : ''}>
+                            ${getMachacekLabel(val)}${val === actualVal ? ' ✓ (tvůj skutečný hod)' : ' (blaf)'}
+                        </option>
+                    `).join('');
+
+                    controls.innerHTML = `
+                        <div class="flex flex-wrap items-center justify-center gap-2.5 w-full">
+                            <select id="machacek-declare-select"
+                                class="px-4 py-3 rounded-xl bg-slate-950 border border-amber-400/60 text-white font-bold text-sm focus:outline-none">
+                                ${optionsHtml}
+                            </select>
+                            <button onclick="machacekDeclare()"
+                                class="px-6 py-3 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 hover:from-amber-400 hover:to-yellow-300 text-slate-950 font-black text-sm sm:text-base shadow-xl transition active:scale-95">
+                                📢 Nahlásit
+                            </button>
+                        </div>
+                    `;
+                }
+                return;
+            }
+
+            if (room.status === 'round_end') {
+                statusText.textContent = gs.summaryText || 'Kolo Macháčka skončilo!';
+                center.innerHTML = `
+                    <div class="text-5xl">🏆</div>
+                    <p class="text-lg font-extrabold text-amber-300 text-center max-w-md">${escapeHtml(gs.lastRevealMessage || '')}</p>
+                `;
+                controls.innerHTML = renderHostPreGameControls(room, isHost, '🔄 Další kolo');
+            }
+        }
+
+        async function executeMachacekRollFor(uid) {
+            const room = currentRoomData;
+            const gs = room?.gameState;
+            if (!room || !gs || room.status !== 'playing' || gs.activePlayerUid !== uid) return;
+            const d1 = Math.floor(Math.random() * 6) + 1;
+            const d2 = Math.floor(Math.random() * 6) + 1;
+            await writeRoomUpdate(currentRoomId, {
+                gameState: {
+                    ...gs,
+                    phase: 'declare',
+                    pendingRoll: [d1, d2],
+                    lastRevealMessage: ''
+                }
+            });
+        }
+
+        async function executeMachacekDeclareFor(uid, declaredVal) {
+            const room = currentRoomData;
+            const gs = room?.gameState;
+            if (!room || !gs || room.status !== 'playing' || gs.activePlayerUid !== uid || !Array.isArray(gs.pendingRoll)) return;
+
+            const actualValue = formatMachacekValue(gs.pendingRoll[0], gs.pendingRoll[1]);
+            const alive = gs.aliveUids || [];
+            const myIdx = alive.indexOf(uid);
+            const nextUid = alive[(myIdx + 1) % alive.length];
+            const declarer = (room.players || []).find(p => p.uid === uid);
+
+            const chat = [...(room.chat || []).slice(-35), {
+                sender: 'Systém',
+                text: `${declarer?.nickname || 'Hráč'} hlásí: ${getMachacekLabel(declaredVal)}.`,
+                time: Date.now(),
+                system: true
+            }];
+
+            await writeRoomUpdate(currentRoomId, {
+                gameState: {
+                    ...gs,
+                    actualRoll: gs.pendingRoll,
+                    actualValue,
+                    declaredValue: Number(declaredVal),
+                    lastDeclarerUid: uid,
+                    pendingRoll: null,
+                    activePlayerUid: nextUid,
+                    phase: 'choose'
+                },
+                chat
+            });
+        }
+
+        async function executeMachacekDoubtFor(doubterUid) {
+            const room = currentRoomData;
+            const gs = room?.gameState;
+            if (!room || !gs || room.status !== 'playing' || gs.activePlayerUid !== doubterUid || !gs.declaredValue) return;
+
+            const players = room.players || [];
+            const declarer = players.find(p => p.uid === gs.lastDeclarerUid);
+            const doubter = players.find(p => p.uid === doubterUid);
+
+            const actualRank = getMachacekRank(gs.actualValue);
+            const declaredRank = getMachacekRank(gs.declaredValue);
+            const declarerLied = actualRank < declaredRank;
+
+            const loserUid = declarerLied ? gs.lastDeclarerUid : doubterUid;
+            const loser = players.find(p => p.uid === loserUid);
+
+            const revealMsg = declarerLied
+                ? `🚨 ODKRYTO! ${declarer?.nickname} blafoval (hodil ${getMachacekLabel(gs.actualValue)}, hlásil ${getMachacekLabel(gs.declaredValue)}) — vypadává z kola!`
+                : `✅ ODKRYTO! ${declarer?.nickname} mluvil pravdu (hodil ${getMachacekLabel(gs.actualValue)}) — ${doubter?.nickname} vypadává z kola!`;
+
+            const aliveUids = (gs.aliveUids || []).filter(id => id !== loserUid);
+            const chat = [...(room.chat || []).slice(-35), {
+                sender: 'Systém',
+                text: revealMsg,
+                time: Date.now(),
+                system: true
+            }];
+
+            if (aliveUids.length <= 1) {
+                const winnerUid = aliveUids[0];
+                const winner = players.find(p => p.uid === winnerUid);
+                const pot = room.pot || 0;
+                if (winnerUid) {
+                    const uData = await readUser(winnerUid);
+                    if (uData) {
+                        await writeUserUpdate(winnerUid, {
+                            credits: (uData.credits || 0) + pot,
+                            wins: (uData.wins || 0) + 1
+                        });
+                    }
+                }
+                const summaryText = `🏆 ${winner?.nickname || 'Hráč'} vyhrál Macháčka a bere bank ${pot} 🪙!`;
+                chat.push({
+                    sender: 'Systém',
+                    text: summaryText,
+                    time: Date.now(),
+                    system: true
+                });
+
+                await writeRoomUpdate(currentRoomId, {
+                    status: 'round_end',
+                    gameState: {
+                        ...gs,
+                        aliveUids,
+                        activePlayerUid: null,
+                        lastRevealMessage: revealMsg,
+                        summaryText
+                    },
+                    chat
+                });
+                return;
+            }
+
+            // Pokračuje další podkolo se zbývajícími hráči
+            const nextStarter = aliveUids[0];
+            await writeRoomUpdate(currentRoomId, {
+                gameState: {
+                    ...gs,
+                    aliveUids,
+                    activePlayerUid: nextStarter,
+                    phase: 'roll',
+                    pendingRoll: null,
+                    actualRoll: null,
+                    actualValue: null,
+                    declaredValue: null,
+                    lastDeclarerUid: null,
+                    lastRevealMessage: revealMsg
+                },
+                chat
+            });
+        }
+
+        window.machacekRoll = async function() {
+            if (!currentUser || isActionLocked) return;
+            isActionLocked = true;
+            try {
+                await executeMachacekRollFor(currentUser.uid);
+            } catch (err) {
+                console.error("Chyba hodu Macháčka:", err);
+                showToast("Nepodařilo se hodit kostkami.", "error");
+            } finally {
+                isActionLocked = false;
+            }
+        };
+
+        window.machacekDeclare = async function() {
+            if (!currentUser || isActionLocked) return;
+            const select = document.getElementById('machacek-declare-select');
+            if (!select) return;
+            isActionLocked = true;
+            try {
+                await executeMachacekDeclareFor(currentUser.uid, Number(select.value));
+            } catch (err) {
+                console.error("Chyba nahlášení Macháčka:", err);
+                showToast("Nepodařilo se nahlásit hodnotu.", "error");
+            } finally {
+                isActionLocked = false;
+            }
+        };
+
+        window.machacekDoubt = async function() {
+            if (!currentUser || isActionLocked) return;
+            isActionLocked = true;
+            try {
+                await executeMachacekDoubtFor(currentUser.uid);
+            } catch (err) {
+                console.error("Chyba odkrytí Macháčka:", err);
+                showToast("Nepodařilo se odkrýt kostky.", "error");
+            } finally {
+                isActionLocked = false;
+            }
+        };
+
+        // ==========================================
+        // 15. AUTOMATICKÉ TAHY BOTŮ (JEN V LOKÁLNÍM DEMO REŽIMU)
+        // ==========================================
+        function scheduleDemoBotTurnIfNeeded() {
+            if (!isLocalDemo || !currentRoomData || currentRoomData.status !== 'playing') return;
+            const gs = currentRoomData.gameState;
+            if (!gs || !gs.activePlayerUid) return;
+            const activeUser = allUsersMap[gs.activePlayerUid];
+            if (!activeUser || !activeUser.isBot) return;
+
+            if (botTurnTimeout) clearTimeout(botTurnTimeout);
+            botTurnTimeout = setTimeout(async () => {
+                if (!currentRoomData || currentRoomData.status !== 'playing') return;
+                const liveGs = currentRoomData.gameState;
+                if (!liveGs || liveGs.activePlayerUid !== activeUser.uid) return;
+
+                if (currentRoomData.gameType === 'kostky') {
+                    await executeKostkyRollFor(activeUser.uid);
+                } else {
+                    if (liveGs.phase === 'roll') {
+                        await executeMachacekRollFor(activeUser.uid);
+                    } else if (liveGs.phase === 'choose') {
+                        const rank = getMachacekRank(liveGs.declaredValue);
+                        const doubtChance = rank >= 15 ? 0.55 : rank >= 10 ? 0.3 : 0.15;
+                        if (Math.random() < doubtChance) {
+                            await executeMachacekDoubtFor(activeUser.uid);
+                        } else {
+                            await executeMachacekRollFor(activeUser.uid);
+                        }
+                    } else if (liveGs.phase === 'declare') {
+                        const currentRank = liveGs.declaredValue ? getMachacekRank(liveGs.declaredValue) : -1;
+                        const validValues = MACHACEK_ORDER.filter((v, i) =>
+                            liveGs.declaredValue === 21 ? v === 21 : i > currentRank
+                        );
+                        const actualVal = formatMachacekValue(liveGs.pendingRoll[0], liveGs.pendingRoll[1]);
+                        const chosen = validValues.includes(actualVal)
+                            ? actualVal
+                            : validValues[Math.min(validValues.length - 1, Math.floor(Math.random() * Math.min(3, validValues.length)))];
+                        await executeMachacekDeclareFor(activeUser.uid, chosen);
+                    }
+                }
+            }, 950);
+        }
+
+        // ==========================================
+        // 16. EVENT LISTENERY UI A START APLIKACE
+        // ==========================================
+        function bindUIEvents() {
+            // Avatary pro registraci
+            renderAvatarPicker('avatar-picker', selectedAvatar, (av) => { selectedAvatar = av; });
+
+            // Přepínač karet přihlášení / registrace
+            document.getElementById('tab-login-btn').addEventListener('click', () => switchAuthTab('login'));
+            document.getElementById('tab-register-btn').addEventListener('click', () => switchAuthTab('register'));
+
+            // Síla hesla při registraci
+            document.getElementById('reg-password').addEventListener('input', (e) => {
+                updatePasswordStrength(e.target.value);
+            });
+
+            // Přihlášení (Email + Heslo)
+            document.getElementById('login-form').addEventListener('submit', async (e) => {
+                e.preventDefault();
+                hideAuthError();
+                if (!hasValidFirebase || !auth) {
+                    showAuthError("Firebase není ještě nakonfigurována. Pro vlastní web vlož své klíče, nebo vyzkoušej Demo náhled.", true);
+                    return;
+                }
+                const email = document.getElementById('login-email').value.trim();
+                const password = document.getElementById('login-password').value;
+                const btn = document.getElementById('login-submit-btn');
+                btn.disabled = true;
+                btn.textContent = 'Přihlašuji...';
+                try {
+                    await signInWithEmailAndPassword(auth, email, password);
+                } catch (err) {
+                    const needDemo = ['auth/operation-not-allowed', 'auth/configuration-not-found', 'auth/invalid-api-key'].includes(err.code);
+                    showAuthError(mapAuthError(err.code), needDemo);
+                } finally {
+                    btn.disabled = false;
+                    btn.textContent = 'Přihlásit se do Doupěte';
+                }
+            });
+
+            // Registrace (Email + Heslo + Přezdívka + Avatar)
+            document.getElementById('register-form').addEventListener('submit', async (e) => {
+                e.preventDefault();
+                hideAuthError();
+                const nickname = document.getElementById('reg-nickname').value.trim();
+                const email = document.getElementById('reg-email').value.trim();
+                const password = document.getElementById('reg-password').value;
+                const confirm = document.getElementById('reg-password-confirm').value;
+
+                if (nickname.length < 3 || nickname.length > 20) {
+                    showAuthError("Přezdívka musí mít 3 až 20 znaků.");
+                    return;
+                }
+                if (password.length < 6) {
+                    showAuthError("Heslo musí mít alespoň 6 znaků.");
+                    return;
+                }
+                if (password !== confirm) {
+                    showAuthError("Hesla se neshodují.");
+                    return;
+                }
+                if (!hasValidFirebase || !auth) {
+                    showAuthError("Firebase není ještě nakonfigurována. Pro registraci na vlastním webu vlož své Firebase klíče, nebo si hry vyzkoušej v Demo náhledu.", true);
+                    return;
+                }
+
+                const btn = document.getElementById('register-submit-btn');
+                btn.disabled = true;
+                btn.textContent = 'Vytvářím účet...';
+                try {
+                    const cred = await createUserWithEmailAndPassword(auth, email, password);
+                    await setDoc(userDoc(cred.user.uid), {
+                        nickname,
+                        avatar: selectedAvatar,
+                        credits: 10,
+                        lastDailyClaim: getTodayStr(),
+                        wins: 0,
+                        gamesPlayed: 0,
+                        createdAt: Date.now()
+                    });
+                    showToast(`Vítej, ${nickname}! Dostal jsi 10 startovních kreditů.`, "gold");
+                } catch (err) {
+                    const needDemo = ['auth/operation-not-allowed', 'auth/configuration-not-found', 'auth/invalid-api-key'].includes(err.code);
+                    showAuthError(mapAuthError(err.code), needDemo);
+                } finally {
+                    btn.disabled = false;
+                    btn.textContent = 'Vytvořit účet (+10 kreditů)';
+                }
+            });
+
+            // Zapomenuté heslo
+            document.getElementById('forgot-password-btn').addEventListener('click', async () => {
+                hideAuthError();
+                const email = document.getElementById('login-email').value.trim();
+                if (!email) {
+                    showAuthError("Zadej nejprve svůj e-mail do pole výše a pak klikni na Zapomenuté heslo.");
+                    return;
+                }
+                if (!hasValidFirebase || !auth) {
+                    showAuthError("Reset hesla vyžaduje připojený Firebase projekt.", true);
+                    return;
+                }
+                try {
+                    await sendPasswordResetEmail(auth, email);
+                    showToast("Odkaz pro obnovení hesla byl odeslán na tvůj e-mail.", "success");
+                } catch (err) {
+                    showAuthError(mapAuthError(err.code));
+                }
+            });
+
+            // Tlačítka pro Demo režim
+            document.getElementById('demo-mode-btn').addEventListener('click', enterDemoMode);
+            document.getElementById('quick-demo-btn').addEventListener('click', enterDemoMode);
+
+            // Denní odměna
+            document.getElementById('daily-reward-btn').addEventListener('click', claimDailyReward);
+
+            // Odhlášení
+            document.getElementById('logout-btn').addEventListener('click', async () => {
+                if (currentRoomId) await leaveRoom();
+                if (!isLocalDemo && auth) {
+                    try {
+                        await signOut(auth);
+                    } catch (err) {
+                        console.error("Chyba odhlášení:", err);
+                    }
+                }
+                showAuthScreen();
+                showToast("Byl jsi bezpečně odhlášen.", "info");
+            });
+
+            // Navigace ze stolu do lobby
+            document.getElementById('leave-room-btn').addEventListener('click', leaveRoom);
+            document.getElementById('nav-logo').addEventListener('click', () => {
+                if (currentRoomId) leaveRoom();
+            });
+
+            // Chat v místnosti
+            document.getElementById('chat-form').addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const input = document.getElementById('chat-input');
+                const text = input.value.trim();
+                if (!text || !currentRoomId || !currentRoomData || !userProfile) return;
+
+                const isPlayer = (currentRoomData.players || []).some(p => p.uid === currentUser.uid);
+                input.value = '';
+                try {
+                    const chat = [...(currentRoomData.chat || []).slice(-39), {
+                        sender: userProfile.nickname,
+                        avatar: userProfile.avatar || '😎',
+                        role: isPlayer ? 'Hráč' : 'Divák',
+                        text,
+                        time: Date.now(),
+                        system: false
+                    }];
+                    await writeRoomUpdate(currentRoomId, { chat });
+                } catch (err) {
+                    console.error("Chyba chatu:", err);
+                }
+            });
+
+            // Modal úpravy profilu
+            const profileModal = document.getElementById('profile-modal');
+            const closeProfile = () => profileModal.classList.add('hidden');
+
+            document.getElementById('open-profile-btn').addEventListener('click', () => {
+                if (!userProfile) return;
+                document.getElementById('profile-nickname-input').value = userProfile.nickname || '';
+                profileSelectedAvatar = userProfile.avatar || '😎';
+                renderAvatarPicker('profile-avatar-picker', profileSelectedAvatar, (av) => { profileSelectedAvatar = av; });
+                profileModal.classList.remove('hidden');
+            });
+
+            document.getElementById('close-profile-modal').addEventListener('click', closeProfile);
+            document.getElementById('cancel-profile-modal').addEventListener('click', closeProfile);
+
+            document.getElementById('profile-form').addEventListener('submit', async (e) => {
+                e.preventDefault();
+                if (!currentUser || !userProfile) return;
+                const newNick = document.getElementById('profile-nickname-input').value.trim();
+                if (newNick.length < 3 || newNick.length > 20) {
+                    showToast("Přezdívka musí mít 3 až 20 znaků.", "error");
+                    return;
+                }
+                try {
+                    await writeUserUpdate(currentUser.uid, {
+                        nickname: newNick,
+                        avatar: profileSelectedAvatar
+                    });
+                    closeProfile();
+                    showToast("Profil byl uložen.", "success");
+                } catch (err) {
+                    console.error("Chyba uložení profilu:", err);
+                    showToast("Nepodařilo se uložit profil.", "error");
+                }
+            });
+        }
+
+        function initApp() {
+            bindUIEvents();
+            if (hasValidFirebase && auth) {
+                onAuthStateChanged(auth, (user) => {
+                    if (user) {
+                        handleSignedInUser(user);
+                    } else {
+                        showAuthScreen();
+                    }
+                });
+            } else {
+                showAuthScreen();
+            }
+        }
+
+        if (document.readyState === 'loading') {
+            window.addEventListener('DOMContentLoaded', initApp);
+        } else {
+            initApp();
+        }
+    </script>
+</body>
+</html>
