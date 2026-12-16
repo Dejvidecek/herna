@@ -13,7 +13,9 @@ import {
     SLOT_SYMBOLS,
     SLOT_SYMBOL_MAP,
     SLOT_PAYLINES,
-    createDefaultSlotState
+    createDefaultSlotState,
+    serializeSlotGrid,
+    deserializeSlotGrid
 } from '../state.js';
 import { escapeHtml, showToast } from '../utils.js';
 import { leaveRoomLocal } from '../room.js';
@@ -380,7 +382,8 @@ function animateSlotSpinSync(room) {
         const delay = stopDelays[idx] ?? 900;
         const t = setTimeout(() => {
             const latestSlot = state.currentRoomData?.slotState || slot;
-            renderSingleSlotReel(col, latestSlot.grid[col], new Set(), true);
+            const latestGrid = deserializeSlotGrid(latestSlot.grid);
+            renderSingleSlotReel(col, latestGrid[col], new Set(), true);
             playSlotTone(180 + col * 60, 0.07, 'triangle', 0.07);
 
             if (idx === spinningCols.length - 1) {
@@ -455,6 +458,7 @@ export function renderSlotRoomUI() {
     if (!room || room.id !== 'table_automat' || !state.currentUser) return;
 
     const slot = room.slotState || createDefaultSlotState(room.bet || 2);
+    const slotGrid = deserializeSlotGrid(slot.grid);
     const activePlayer = (room.players || [])[0] || null;
     const isActivePlayer = Boolean(activePlayer && activePlayer.uid === state.currentUser.uid);
     const canAfford = (state.userProfile?.credits || 0) >= 2;
@@ -532,7 +536,7 @@ export function renderSlotRoomUI() {
         }
 
         for (let col = 0; col < 3; col++) {
-            renderSingleSlotReel(col, slot.grid?.[col], highlightCells, false);
+            renderSingleSlotReel(col, slotGrid[col], highlightCells, false);
         }
         renderSlotPaylinesOverlay(slot.winLines, slot.lockedReels, slot.lockLineIndex);
         document.getElementById('slot-status-text').textContent = slot.statusText || 'Zvol sázku a roztoč válce!';
@@ -857,6 +861,7 @@ export async function takeSlotSeat() {
                 status: 'playing',
                 slotState: {
                     ...slot,
+                    grid: serializeSlotGrid(slot.grid),
                     lockedReels: [],
                     lockLineIndex: null,
                     lockSymbolId: null,
@@ -930,6 +935,7 @@ export async function stepDownFromSlot() {
             totalOut: nextTotalOut,
             slotState: {
                 ...slot,
+                grid: serializeSlotGrid(slot.grid),
                 lockedReels: [],
                 lockLineIndex: null,
                 lockSymbolId: null,
@@ -965,6 +971,7 @@ export async function changeSlotBet(newBet) {
             bet: Number(newBet),
             slotState: {
                 ...slot,
+                grid: serializeSlotGrid(slot.grid),
                 bet: Number(newBet),
                 updatedAt: Date.now()
             }
@@ -988,6 +995,7 @@ export async function unlockSlotReels() {
         await writeRoomUpdate('table_automat', {
             slotState: {
                 ...slot,
+                grid: serializeSlotGrid(slot.grid),
                 lockedReels: [],
                 lockLineIndex: null,
                 lockSymbolId: null,
@@ -1031,9 +1039,10 @@ export async function spinSlot() {
 
         const rtpPercent = Number(room.rtpPercent) || 80;
         const prevLocked = Array.isArray(slot.lockedReels) && slot.lockedReels.length === 2 ? slot.lockedReels : [];
+        const currentGrid = deserializeSlotGrid(slot.grid);
 
         const outcome = prevLocked.length === 2
-            ? generateStatelessRespin(slot.grid, prevLocked, slot.lockLineIndex, slot.lockSymbolId, rtpPercent, bet)
+            ? generateStatelessRespin(currentGrid, prevLocked, slot.lockLineIndex, slot.lockSymbolId, rtpPercent, bet)
             : generateStatelessNormalSpin(rtpPercent, bet);
 
         const nextLocked = outcome.lockInfo ? outcome.lockInfo.lockedReels : [];
@@ -1059,7 +1068,7 @@ export async function spinSlot() {
             totalIn: (room.totalIn || 0) + bet,
             slotState: {
                 spinId: (slot.spinId || 0) + 1,
-                grid: outcome.grid,
+                grid: serializeSlotGrid(outcome.grid),
                 lockedReels: nextLocked,
                 lockLineIndex: nextLockLine,
                 lockSymbolId: nextLockSym,
@@ -1114,6 +1123,7 @@ export async function collectSlotWin() {
             totalOut: (room.totalOut || 0) + winAmount,
             slotState: {
                 ...slot,
+                grid: serializeSlotGrid(slot.grid),
                 pendingWin: 0,
                 winLines: [],
                 gambleActive: false,
@@ -1147,6 +1157,7 @@ export async function activateSlotGamble() {
         await writeRoomUpdate('table_automat', {
             slotState: {
                 ...slot,
+                grid: serializeSlotGrid(slot.grid),
                 gambleActive: true,
                 lastGambleCard: null,
                 statusText: `🃏 RIZIKO 2×! ${state.userProfile.nickname} tipuje barvu karty o ${slot.pendingWin * 2} 🪙!`,
@@ -1190,6 +1201,7 @@ export async function guessSlotGamble(choice) {
             await writeRoomUpdate('table_automat', {
                 slotState: {
                     ...slot,
+                    grid: serializeSlotGrid(slot.grid),
                     pendingWin: doubled,
                     gambleActive: true,
                     gambleStreak: (slot.gambleStreak || 0) + 1,
@@ -1210,6 +1222,7 @@ export async function guessSlotGamble(choice) {
             await writeRoomUpdate('table_automat', {
                 slotState: {
                     ...slot,
+                    grid: serializeSlotGrid(slot.grid),
                     pendingWin: 0,
                     winLines: [],
                     gambleActive: false,
