@@ -76,13 +76,34 @@
 <body class="min-h-screen flex flex-col">
 
     <!-- Globální Toast notifikace -->
-    <div id="toast-container" class="fixed top-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+    <div id="toast-container" class="fixed top-4 right-4 z-[70] flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
 
     <!-- Načítací obrazovka -->
     <div id="loading-screen" class="fixed inset-0 z-50 bg-[#090d16] flex flex-col items-center justify-center p-6 text-center">
         <div class="w-16 h-16 border-4 border-emerald-500/30 border-t-amber-400 rounded-full animate-spin mb-4"></div>
         <h2 class="text-xl font-bold text-white tracking-wide">Vstupuji do Herního Doupěte...</h2>
         <p class="text-slate-400 text-sm mt-1">Ověřuji přihlášení na herním serveru</p>
+    </div>
+
+    <!-- Obrazovka ZABANOVANÉHO účtu -->
+    <div id="banned-screen" class="hidden fixed inset-0 z-50 bg-[#090d16]/98 backdrop-blur-md flex items-center justify-center p-4">
+        <div class="bg-slate-900 border border-rose-700/70 rounded-2xl max-w-md w-full p-6 sm:p-8 shadow-2xl text-center space-y-4">
+            <div class="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-rose-950 border border-rose-700 text-3xl shadow-lg">
+                🚫
+            </div>
+            <h2 class="text-2xl font-extrabold text-rose-300">Účet je zablokován</h2>
+            <p class="text-sm text-slate-300">
+                Tvůj přístup do Herního Doupěte byl pozastaven správcem.
+            </p>
+            <div class="bg-slate-950 border border-slate-800 rounded-xl p-3.5 text-left">
+                <p class="text-[11px] uppercase tracking-wider text-slate-500 font-bold">Důvod blokace:</p>
+                <p id="banned-reason-text" class="text-sm text-rose-200 font-medium mt-1">Porušení pravidel klubu.</p>
+            </div>
+            <button type="button" id="banned-logout-btn"
+                class="w-full py-3 px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-sm transition shadow-lg">
+                Odhlásit se
+            </button>
+        </div>
     </div>
 
     <!-- Obrazovka přihlášení / registrace (Email + Heslo) -->
@@ -108,7 +129,7 @@
                 </button>
             </div>
 
-            <!-- Box pro chyby a speciální upozornění (včetně Demo režimu pro náhled) -->
+            <!-- Box pro chyby a speciální upozornění -->
             <div id="auth-error-box" class="hidden mb-4 p-3.5 rounded-xl bg-rose-950/70 border border-rose-700/70 text-rose-200 text-xs sm:text-sm space-y-2">
                 <p id="auth-error-text" class="font-medium"></p>
                 <div id="demo-fallback-area" class="hidden pt-2 border-t border-rose-800/60 space-y-2">
@@ -117,7 +138,7 @@
                     </p>
                     <button type="button" id="demo-mode-btn"
                         class="w-full py-2.5 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs sm:text-sm transition shadow">
-                        🎮 Vyzkoušet v Demo náhledu (hned hrát)
+                        🎮 Vyzkoušet v Demo náhledu (hned hrát + Admin)
                     </button>
                 </div>
             </div>
@@ -211,11 +232,11 @@
                 </button>
             </form>
 
-            <!-- Rychlý vstup do Demo režimu (užitečné v náhledu) -->
+            <!-- Rychlý vstup do Demo režimu -->
             <div class="mt-4 pt-3 border-t border-slate-800/80 text-center">
                 <button type="button" id="quick-demo-btn"
                     class="text-xs text-slate-400 hover:text-amber-300 font-semibold transition">
-                    🎮 Nebo vyzkoušet rovnou v Demo náhledu bez registrace
+                    🎮 Nebo vyzkoušet rovnou v Demo náhledu (včetně Admin panelu)
                 </button>
             </div>
 
@@ -242,8 +263,14 @@
                 </div>
             </div>
 
-            <!-- Pravá část: Denní odměna + Kredity + Profil + Odhlásit -->
+            <!-- Pravá část: Admin + Denní odměna + Kredity + Profil + Odhlásit -->
             <div class="flex items-center gap-2 sm:gap-3 flex-wrap">
+                <!-- Tlačítko Admin panel (zobrazí se jen ověřenému správci) -->
+                <button type="button" id="open-admin-btn"
+                    class="hidden px-3 py-2 rounded-xl bg-violet-600/90 hover:bg-violet-500 border border-violet-400/50 text-white text-xs sm:text-sm font-bold flex items-center gap-1.5 shadow-lg shadow-violet-950/60 transition active:scale-95">
+                    <span>🛡️</span><span>Admin</span>
+                </button>
+
                 <!-- Denní odměna -->
                 <button id="daily-reward-btn"
                     class="px-3 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-1.5 transition">
@@ -257,7 +284,7 @@
                     <span class="text-xs text-slate-400 hidden sm:inline">kreditů</span>
                 </div>
 
-                <!-- Profil (otevře úpravu profilu) -->
+                <!-- Profil -->
                 <button type="button" id="open-profile-btn" title="Upravit profil"
                     class="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-slate-700 transition cursor-pointer">
                     <span id="header-avatar" class="text-lg">😎</span>
@@ -300,16 +327,15 @@
                     <p class="text-xs text-slate-400 mt-0.5">Každá hra má svůj jeden stálý stůl. Pokud hra právě probíhá, vstoupíš automaticky jako divák.</p>
                 </div>
 
-                <!-- Aktivní hratelné stoly (dynamicky plněno z Firestore / Demo) -->
+                <!-- Aktivní hratelné stoly -->
                 <div id="fixed-tables-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <!-- Vyplní JS pro table_kostky a table_machacek -->
+                    <!-- Vyplní JS -->
                 </div>
 
                 <!-- Připravované hry -->
                 <div class="pt-2">
                     <h3 class="text-sm font-bold text-slate-400 uppercase tracking-wider mb-3">Připravované hry</h3>
                     <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                        <!-- Mariáš -->
                         <div class="bg-slate-900/60 border border-slate-800 rounded-2xl p-4 opacity-65 select-none">
                             <div class="flex items-center justify-between mb-2">
                                 <span class="text-2xl grayscale">👑</span>
@@ -319,7 +345,6 @@
                             <p class="text-xs text-slate-500 mt-1">Hospodská klasika ve třech o kredity.</p>
                         </div>
 
-                        <!-- Sedma -->
                         <div class="bg-slate-900/60 border border-slate-800 rounded-2xl p-4 opacity-65 select-none">
                             <div class="flex items-center justify-between mb-2">
                                 <span class="text-2xl grayscale">7️⃣</span>
@@ -329,7 +354,6 @@
                             <p class="text-xs text-slate-500 mt-1">Rychlá karetní přebíjená v týmech i sólo.</p>
                         </div>
 
-                        <!-- Poker -->
                         <div class="bg-slate-900/60 border border-slate-800 rounded-2xl p-4 opacity-65 select-none">
                             <div class="flex items-center justify-between mb-2">
                                 <span class="text-2xl grayscale">♠️</span>
@@ -377,8 +401,12 @@
                 </div>
             </div>
 
-            <!-- Pravá část lišty: Přepnutí role + Aktuální Bank (Pot) -->
+            <!-- Pravá část lišty: Admin rychlý reset + Přepnutí role + Bank -->
             <div class="flex items-center gap-2.5 flex-wrap">
+                <button id="room-admin-reset-btn" type="button" onclick="openAdminResetModal(currentRoomId)"
+                    class="hidden px-3 py-2 rounded-xl bg-violet-950/80 hover:bg-violet-900 border border-violet-500/50 text-violet-200 text-xs font-bold transition" title="Admin: Resetovat stůl">
+                    🛡️ Reset stolu
+                </button>
                 <div id="room-role-action-area"></div>
                 <div class="flex items-center gap-3 bg-slate-950 border border-amber-500/40 px-4 py-2 rounded-xl gold-glow">
                     <span class="text-xs uppercase tracking-wider text-slate-400 font-bold">Bank (Pot)</span>
@@ -410,12 +438,12 @@
 
                 <!-- Střed stolu: Kostky a výsledky -->
                 <div id="table-center-area" class="my-6 flex flex-col items-center justify-center gap-4 flex-1">
-                    <!-- Dynamicky vykresluje JS podle hry (Kostky / Macháček) -->
+                    <!-- Dynamicky vykresluje JS -->
                 </div>
 
                 <!-- Spodní ovládací panel na stole -->
                 <div id="table-controls-area" class="flex flex-wrap items-center justify-center gap-3 pt-2">
-                    <!-- Dynamická tlačítka (Spustit kolo, Hodit, Věřím/Nevěřím...) -->
+                    <!-- Dynamická tlačítka -->
                 </div>
             </div>
 
@@ -442,8 +470,12 @@
 
                 <!-- Real-time Chat -->
                 <div class="bg-slate-900 border border-slate-800 rounded-2xl flex flex-col flex-1 min-h-[260px] max-h-[380px]">
-                    <div class="px-4 py-2.5 border-b border-slate-800 flex items-center justify-between">
+                    <div class="px-4 py-2.5 border-b border-slate-800 flex items-center justify-between gap-2">
                         <h3 class="text-sm font-bold text-slate-300">💬 Chat místnosti</h3>
+                        <button id="room-admin-clear-chat-btn" type="button" onclick="adminClearChat(currentRoomId)"
+                            class="hidden px-2 py-1 rounded-lg bg-rose-950/70 hover:bg-rose-900 border border-rose-700/50 text-rose-200 text-[11px] font-bold transition" title="Admin: Smazat celý chat">
+                            🧹 Smazat chat
+                        </button>
                     </div>
                     <div id="chat-messages" class="flex-1 p-3 space-y-2 overflow-y-auto text-sm">
                         <!-- Zprávy -->
@@ -460,7 +492,7 @@
         </div>
     </main>
 
-    <!-- MODAL: Úprava profilu -->
+    <!-- MODAL: Úprava vlastního profilu -->
     <div id="profile-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
         <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 shadow-2xl">
             <div class="flex items-center justify-between mb-4">
@@ -479,11 +511,115 @@
                         <!-- Avatary vygeneruje JS -->
                     </div>
                 </div>
+                <div class="bg-slate-950 border border-slate-800 rounded-xl p-3 flex items-center justify-between gap-2">
+                    <div class="min-w-0">
+                        <p class="text-[10px] uppercase tracking-wider text-slate-500 font-bold">Tvoje UID (pro nastavení správce ve Firebase)</p>
+                        <p id="profile-uid-text" class="text-xs font-mono text-slate-300 truncate mt-0.5">—</p>
+                    </div>
+                    <button type="button" id="copy-my-uid-btn" class="shrink-0 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 transition">
+                        📋 Kopírovat
+                    </button>
+                </div>
                 <div class="pt-2 flex gap-2">
                     <button type="button" id="cancel-profile-modal" class="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-sm">Zrušit</button>
                     <button type="submit" id="save-profile-btn" class="flex-1 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm shadow-lg">Uložit změny</button>
                 </div>
             </form>
+        </div>
+    </div>
+
+    <!-- MODAL: ADMIN PANEL (Správa účtů, stolů a chatu) -->
+    <div id="admin-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5">
+        <div class="bg-slate-900 border border-violet-500/40 rounded-2xl max-w-4xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+            <!-- Hlavička Admin panelu -->
+            <div class="px-5 py-4 bg-slate-950/90 border-b border-slate-800 flex items-center justify-between gap-3">
+                <div class="flex items-center gap-2.5">
+                    <span class="w-9 h-9 rounded-xl bg-violet-600/30 border border-violet-500/50 flex items-center justify-center text-lg">🛡️</span>
+                    <div>
+                        <h3 class="text-lg font-extrabold text-white">Admin Panel — Správa Doupěte</h3>
+                        <p class="text-xs text-slate-400">Bezpečná správa účtů, kreditů, stolů a chatu</p>
+                    </div>
+                </div>
+                <button type="button" id="close-admin-modal" class="text-slate-400 hover:text-white text-xl font-bold px-2.5 py-1 rounded-lg hover:bg-slate-800 transition">✕</button>
+            </div>
+
+            <!-- Záložky Admin panelu -->
+            <div class="px-5 pt-3 bg-slate-950/50 border-b border-slate-800 flex items-center gap-2">
+                <button type="button" id="admin-tab-users-btn"
+                    class="px-4 py-2.5 text-sm font-bold border-b-2 border-violet-400 text-violet-300 transition">
+                    👥 Účty & Kredity (<span id="admin-users-count">0</span>)
+                </button>
+                <button type="button" id="admin-tab-tables-btn"
+                    class="px-4 py-2.5 text-sm font-bold border-b-2 border-transparent text-slate-400 hover:text-white transition">
+                    🎲 Stoly & Chat
+                </button>
+            </div>
+
+            <!-- Obsah Admin panelu -->
+            <div class="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+
+                <!-- ZÁLOŽKA 1: SPRÁVA ÚČTŮ -->
+                <div id="admin-panel-users" class="space-y-4">
+                    <!-- Vyhledávání a filtr -->
+                    <div class="flex flex-col sm:flex-row gap-2.5">
+                        <input type="text" id="admin-user-search" placeholder="Hledat hráče podle přezdívky nebo UID..."
+                            class="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-violet-400">
+                        <select id="admin-user-filter"
+                            class="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-200 font-semibold focus:outline-none focus:border-violet-400">
+                            <option value="all">Všichni hráči</option>
+                            <option value="active">Jen aktivní</option>
+                            <option value="banned">Jen zabanovaní</option>
+                            <option value="at_table">Právě u stolu</option>
+                        </select>
+                    </div>
+
+                    <!-- Seznam účtů -->
+                    <div id="admin-users-list" class="space-y-3">
+                        <!-- Vyplní JS -->
+                    </div>
+                </div>
+
+                <!-- ZÁLOŽKA 2: SPRÁVA STOLŮ A CHATU -->
+                <div id="admin-panel-tables" class="hidden space-y-4">
+                    <div id="admin-tables-list" class="space-y-4">
+                        <!-- Vyplní JS -->
+                    </div>
+                </div>
+
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL: Admin potvrzení / akce (Přejmenování, Ban, Reset stolu, Smazání účtu) -->
+    <div id="admin-action-modal" class="hidden fixed inset-0 z-[60] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div class="flex items-center justify-between gap-2">
+                <h4 id="admin-action-title" class="text-lg font-extrabold text-white">Potvrzení akce</h4>
+                <button type="button" id="close-admin-action-modal" class="text-slate-400 hover:text-white text-lg font-bold px-2">✕</button>
+            </div>
+            <p id="admin-action-desc" class="text-sm text-slate-300 leading-relaxed"></p>
+
+            <!-- Volitelné vstupní pole (přejmenování / důvod banu) -->
+            <div id="admin-action-input-wrap" class="hidden">
+                <label id="admin-action-input-label" for="admin-action-input" class="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-1.5"></label>
+                <input type="text" id="admin-action-input"
+                    class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-sm focus:outline-none focus:border-violet-400">
+            </div>
+
+            <!-- Volitelný checkbox (vrátit sázky při resetu stolu) -->
+            <label id="admin-action-checkbox-wrap" class="hidden flex items-center gap-2.5 p-3 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer">
+                <input type="checkbox" id="admin-action-checkbox" checked class="w-4 h-4 accent-amber-500 rounded">
+                <span id="admin-action-checkbox-label" class="text-xs sm:text-sm text-slate-200 font-medium"></span>
+            </label>
+
+            <div class="flex gap-2 pt-2">
+                <button type="button" id="cancel-admin-action-btn" class="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-sm transition">
+                    Zrušit
+                </button>
+                <button type="button" id="confirm-admin-action-btn" class="flex-1 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white font-bold text-sm transition shadow-lg">
+                    Potvrdit
+                </button>
+            </div>
         </div>
     </div>
 
@@ -505,6 +641,7 @@
             getDoc,
             setDoc,
             updateDoc,
+            deleteDoc,
             onSnapshot,
             collection
         } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
@@ -553,7 +690,7 @@
             hasValidFirebase = false;
         }
 
-        // Firestore cesty (pro vlastní Firebase projekt používáme čisté kořenové kolekce /users a /rooms)
+        // Firestore cesty (pro vlastní Firebase projekt používáme čisté kořenové kolekce /users, /rooms, /admins)
         const useScopedPaths = !usingOwnConfig && typeof __app_id !== 'undefined';
         function usersCol() {
             return useScopedPaths
@@ -575,25 +712,36 @@
                 ? doc(db, 'artifacts', appId, 'public', 'data', 'rooms', roomId)
                 : doc(db, 'rooms', roomId);
         }
+        function adminsCol() {
+            return useScopedPaths
+                ? collection(db, 'artifacts', appId, 'public', 'data', 'admins')
+                : collection(db, 'admins');
+        }
 
         // ==========================================
         // 2. GLOBÁLNÍ STAV APLIKACE A KONSTANTY
         // ==========================================
-        let isLocalDemo = false;       // True pokud běžíme offline/lokálně bez Firebase
-        let currentUser = null;        // { uid, email?, isAnonymous? }
-        let userProfile = null;        // { uid, nickname, avatar, credits, lastDailyClaim, wins, gamesPlayed }
-        let allUsersMap = {};          // uid -> userProfile
-        let currentRoomId = null;      // 'table_kostky' | 'table_machacek' | null
+        let isLocalDemo = false;
+        let currentUser = null;
+        let userProfile = null;
+        let hasLoadedProfileOnce = false;
+        let isAdmin = false;
+        let adminUids = new Set();
+        let allUsersMap = {};
+        let currentRoomId = null;
         let currentRoomData = null;
         let unsubscribeRoom = null;
         let unsubscribeUsers = null;
         let unsubscribeRooms = null;
+        let unsubscribeAdmins = null;
         let selectedAvatar = '😎';
         let profileSelectedAvatar = '😎';
-        let isActionLocked = false;    // Ochrana proti dvojkliku
-        let fixedTablesMap = {};       // Mapa pevných stolů
+        let isActionLocked = false;
+        let fixedTablesMap = {};
         let countdownInterval = null;
         let botTurnTimeout = null;
+        let adminActiveTab = 'users';
+        let pendingAdminConfirmHandler = null;
 
         const FIXED_TABLES_CONFIG = [
             {
@@ -618,7 +766,6 @@
 
         const AVATARS = ['😎', '🤠', '🦊', '🐻', '🦁', '🎩', '🍺', '🔥', '👑', '🧙‍♂️', '🤖', '🐺'];
 
-        // Pořadí hodnot v českém Macháčkovi (od nejnižší 31 po nejvyšší 21 = Macháček)
         const MACHACEK_ORDER = [
             31, 32, 41, 42, 43, 51, 52, 53, 54, 61, 62, 63, 64, 65,
             11, 22, 33, 44, 55, 66, 21
@@ -683,9 +830,16 @@
                 renderFixedTables();
                 if (currentRoomId === tableId) {
                     currentRoomData = structuredClone(fixedTablesMap[tableId]);
-                    renderRoomUI();
-                    scheduleDemoBotTurnIfNeeded();
+                    const stillIn = (currentRoomData.players || []).some(p => p.uid === currentUser?.uid)
+                        || (currentRoomData.spectators || []).some(s => s.uid === currentUser?.uid);
+                    if (!stillIn) {
+                        leaveRoomLocal();
+                    } else {
+                        renderRoomUI();
+                        scheduleDemoBotTurnIfNeeded();
+                    }
                 }
+                refreshAdminPanelIfOpen();
                 return;
             }
             await updateDoc(roomDoc(tableId), payload);
@@ -701,9 +855,21 @@
                     renderFixedTables();
                 }
                 renderLeaderboard(Object.values(allUsersMap));
+                if (currentRoomData) renderRoomUI();
+                refreshAdminPanelIfOpen();
                 return;
             }
             await updateDoc(userDoc(uid), payload);
+        }
+
+        async function deleteUserRecord(uid) {
+            if (isLocalDemo) {
+                delete allUsersMap[uid];
+                renderLeaderboard(Object.values(allUsersMap));
+                refreshAdminPanelIfOpen();
+                return;
+            }
+            await deleteDoc(userDoc(uid));
         }
 
         async function readUser(uid) {
@@ -906,54 +1072,35 @@
         }
 
         // ==========================================
-        // 6. AUTENTIZACE, REGISTRACE, DEMO REŽIM A PROFIL
+        // 6. AUTENTIZACE, REGISTRACE, BAN OBRAZOVKA A DEMO REŽIM
         // ==========================================
         async function enterDemoMode() {
             hideAuthError();
-            // Pokud je dostupný Firebase Anonymous Auth, zkusíme nejdříve živý cloudový Demo režim
-            if (hasValidFirebase && auth) {
-                try {
-                    const cred = await signInAnonymously(auth);
-                    const uid = cred.user.uid;
-                    const existing = await getDoc(userDoc(uid));
-                    if (!existing.exists()) {
-                        await setDoc(userDoc(uid), {
-                            nickname: `Host_${uid.slice(0, 4)}`,
-                            avatar: selectedAvatar || '😎',
-                            credits: 10,
-                            lastDailyClaim: getTodayStr(),
-                            wins: 0,
-                            gamesPlayed: 0,
-                            createdAt: Date.now()
-                        });
-                    }
-                    document.getElementById('demo-badge').classList.remove('hidden');
-                    showToast("Vítej v Demo náhledu! Dostal jsi 10 kreditů.", "gold");
-                    return;
-                } catch (err) {
-                    console.warn("Firebase Anonymous Auth není dostupná, přepínám na lokální Demo režim:", err);
-                }
-            }
-
-            // Plně funkční lokální Demo režim (funguje okamžitě bez jakéhokoli serveru)
             isLocalDemo = true;
             const demoUid = 'demo_player_1';
             currentUser = { uid: demoUid, isAnonymous: true };
+            hasLoadedProfileOnce = true;
+            isAdmin = true;
+            adminUids = new Set([demoUid]);
+
             userProfile = {
                 uid: demoUid,
-                nickname: 'Demo Hráč',
-                avatar: selectedAvatar || '😎',
-                credits: 10,
-                lastDailyClaim: '', // Může si rovnou vyzkoušet i denní odměnu
-                wins: 0,
-                gamesPlayed: 0,
+                nickname: 'Správce (Demo)',
+                avatar: selectedAvatar || '👑',
+                credits: 20,
+                lastDailyClaim: '',
+                wins: 3,
+                gamesPlayed: 5,
+                banned: false,
+                banReason: '',
                 createdAt: Date.now()
             };
 
             allUsersMap = {
                 [demoUid]: userProfile,
-                'bot_karel': { uid: 'bot_karel', nickname: 'Karel (Bot)', avatar: '🤠', credits: 18, lastDailyClaim: getTodayStr(), wins: 4, gamesPlayed: 7, isBot: true },
-                'bot_pepa': { uid: 'bot_pepa', nickname: 'Pepa (Bot)', avatar: '🍺', credits: 14, lastDailyClaim: getTodayStr(), wins: 2, gamesPlayed: 6, isBot: true }
+                'bot_karel': { uid: 'bot_karel', nickname: 'Karel (Bot)', avatar: '🤠', credits: 18, lastDailyClaim: getTodayStr(), wins: 4, gamesPlayed: 7, banned: false, banReason: '', isBot: true },
+                'bot_pepa': { uid: 'bot_pepa', nickname: 'Pepa (Bot)', avatar: '🍺', credits: 14, lastDailyClaim: getTodayStr(), wins: 2, gamesPlayed: 6, banned: false, banReason: '', isBot: true },
+                'bot_lojza': { uid: 'bot_lojza', nickname: 'Lojza (Bot)', avatar: '🦊', credits: 0, lastDailyClaim: getTodayStr(), wins: 0, gamesPlayed: 4, banned: true, banReason: 'Cvičný ban pro otestování Unbanu', isBot: true }
             };
 
             fixedTablesMap = {};
@@ -964,6 +1111,7 @@
             document.getElementById('demo-badge').classList.remove('hidden');
             document.getElementById('loading-screen').classList.add('hidden');
             document.getElementById('auth-screen').classList.add('hidden');
+            document.getElementById('banned-screen').classList.add('hidden');
             document.getElementById('main-header').classList.remove('hidden');
             document.getElementById('lobby-view').classList.remove('hidden');
 
@@ -971,20 +1119,36 @@
             renderFixedTables();
             renderLeaderboard(Object.values(allUsersMap));
             startMidnightCountdown();
-            showToast("Lokální Demo režim spuštěn! U stolu si můžeš přidat cvičného bota.", "gold");
+            showToast("Demo režim spuštěn! Nahoře máš zapnutý i 🛡️ Admin panel k vyzkoušení.", "gold");
         }
 
         function stopRealtimeListeners() {
             if (unsubscribeUsers) { unsubscribeUsers(); unsubscribeUsers = null; }
             if (unsubscribeRooms) { unsubscribeRooms(); unsubscribeRooms = null; }
             if (unsubscribeRoom) { unsubscribeRoom(); unsubscribeRoom = null; }
+            if (unsubscribeAdmins) { unsubscribeAdmins(); unsubscribeAdmins = null; }
             if (countdownInterval) { clearInterval(countdownInterval); countdownInterval = null; }
             if (botTurnTimeout) { clearTimeout(botTurnTimeout); botTurnTimeout = null; }
+        }
+
+        function showBannedScreen(reason) {
+            if (currentRoomId) leaveRoomLocal();
+            closeAdminModal();
+            document.getElementById('loading-screen').classList.add('hidden');
+            document.getElementById('auth-screen').classList.add('hidden');
+            document.getElementById('main-header').classList.add('hidden');
+            document.getElementById('lobby-view').classList.add('hidden');
+            document.getElementById('room-view').classList.add('hidden');
+            document.getElementById('banned-reason-text').textContent = reason || 'Porušení pravidel klubu.';
+            document.getElementById('banned-screen').classList.remove('hidden');
         }
 
         async function handleSignedInUser(fbUser) {
             isLocalDemo = false;
             currentUser = fbUser;
+            hasLoadedProfileOnce = false;
+            isAdmin = false;
+            adminUids = new Set();
 
             try {
                 const snap = await getDoc(userDoc(fbUser.uid));
@@ -997,6 +1161,8 @@
                         lastDailyClaim: getTodayStr(),
                         wins: 0,
                         gamesPlayed: 0,
+                        banned: false,
+                        banReason: '',
                         createdAt: Date.now()
                     };
                     await setDoc(userDoc(fbUser.uid), newProfile);
@@ -1004,9 +1170,16 @@
                 } else {
                     userProfile = { uid: fbUser.uid, ...snap.data() };
                 }
+                hasLoadedProfileOnce = true;
+
+                if (userProfile.banned) {
+                    showBannedScreen(userProfile.banReason);
+                    return;
+                }
 
                 document.getElementById('loading-screen').classList.add('hidden');
                 document.getElementById('auth-screen').classList.add('hidden');
+                document.getElementById('banned-screen').classList.add('hidden');
                 document.getElementById('main-header').classList.remove('hidden');
                 document.getElementById('lobby-view').classList.remove('hidden');
 
@@ -1021,40 +1194,93 @@
 
         function showAuthScreen() {
             stopRealtimeListeners();
+            closeAdminModal();
             currentUser = null;
             userProfile = null;
+            hasLoadedProfileOnce = false;
+            isAdmin = false;
+            adminUids = new Set();
             currentRoomId = null;
             currentRoomData = null;
             isLocalDemo = false;
 
             document.getElementById('demo-badge').classList.add('hidden');
+            document.getElementById('open-admin-btn').classList.add('hidden');
             document.getElementById('loading-screen').classList.add('hidden');
+            document.getElementById('banned-screen').classList.add('hidden');
             document.getElementById('main-header').classList.add('hidden');
             document.getElementById('lobby-view').classList.add('hidden');
             document.getElementById('room-view').classList.add('hidden');
             document.getElementById('auth-screen').classList.remove('hidden');
         }
 
+        async function performLogout(toastMsg = "Byl jsi bezpečně odhlášen.") {
+            if (currentRoomId) await leaveRoom();
+            if (!isLocalDemo && auth) {
+                try {
+                    await signOut(auth);
+                } catch (err) {
+                    console.error("Chyba odhlášení:", err);
+                }
+            }
+            showAuthScreen();
+            if (toastMsg) showToast(toastMsg, "info");
+        }
+
         // ==========================================
-        // 7. REAL-TIME LISTENERY A STÁLÉ STOLY
+        // 7. REAL-TIME LISTENERY (USERS, ROOMS, ADMINS)
         // ==========================================
         function startRealtimeListeners() {
             ensureFixedTablesExist();
 
+            // Sledování kolekce správců (zapisovatelná pouze ve Firebase Console)
+            unsubscribeAdmins = onSnapshot(adminsCol(), (snapshot) => {
+                const nextAdmins = new Set();
+                snapshot.forEach(docSnap => nextAdmins.add(docSnap.id));
+                adminUids = nextAdmins;
+                isAdmin = Boolean(currentUser && adminUids.has(currentUser.uid));
+                updateHeaderUI();
+                renderLeaderboard(Object.values(allUsersMap));
+                if (currentRoomData) renderRoomUI();
+                refreshAdminPanelIfOpen();
+            }, (err) => {
+                console.warn("Kolekce admins zatím neexistuje nebo není přístupná:", err.code);
+                isAdmin = false;
+                updateHeaderUI();
+            });
+
             unsubscribeUsers = onSnapshot(usersCol(), (snapshot) => {
                 const users = [];
                 allUsersMap = {};
+                let foundCurrentUser = false;
+
                 snapshot.forEach(docSnap => {
                     const data = { uid: docSnap.id, ...docSnap.data() };
                     users.push(data);
                     allUsersMap[docSnap.id] = data;
                     if (currentUser && docSnap.id === currentUser.uid) {
+                        foundCurrentUser = true;
                         userProfile = data;
-                        updateHeaderUI();
-                        renderFixedTables();
                     }
                 });
+
+                // Pokud byl účet smazán správcem za běhu
+                if (currentUser && hasLoadedProfileOnce && !foundCurrentUser) {
+                    performLogout("Tvůj herní účet byl smazán správcem.");
+                    return;
+                }
+
+                // Pokud byl účet zabanován správcem za běhu
+                if (userProfile && userProfile.banned && !isAdmin) {
+                    showBannedScreen(userProfile.banReason);
+                    return;
+                }
+
+                updateHeaderUI();
+                renderFixedTables();
                 renderLeaderboard(users);
+                if (currentRoomData) renderRoomUI();
+                refreshAdminPanelIfOpen();
             }, (err) => console.error("Chyba listeneru uživatelů:", err));
 
             unsubscribeRooms = onSnapshot(roomsCol(), (snapshot) => {
@@ -1063,6 +1289,7 @@
                     fixedTablesMap[docSnap.id] = { id: docSnap.id, ...docSnap.data() };
                 });
                 renderFixedTables();
+                refreshAdminPanelIfOpen();
             }, (err) => console.error("Chyba listeneru stolů:", err));
         }
 
@@ -1098,6 +1325,13 @@
             document.getElementById('header-credits').textContent = credits;
             document.getElementById('header-avatar').textContent = userProfile.avatar || '😎';
             document.getElementById('header-nickname').textContent = userProfile.nickname || 'Hráč';
+
+            const adminBtn = document.getElementById('open-admin-btn');
+            if (isAdmin) {
+                adminBtn.classList.remove('hidden');
+            } else {
+                adminBtn.classList.add('hidden');
+            }
 
             const zeroBanner = document.getElementById('zero-credits-banner');
             if (credits <= 0) {
@@ -1159,7 +1393,8 @@
         function renderLeaderboard(users) {
             const list = document.getElementById('leaderboard-list');
             if (!list) return;
-            const sorted = [...users].sort((a, b) => (b.credits || 0) - (a.credits || 0) || (b.wins || 0) - (a.wins || 0));
+            const activeUsers = users.filter(u => !u.banned);
+            const sorted = [...activeUsers].sort((a, b) => (b.credits || 0) - (a.credits || 0) || (b.wins || 0) - (a.wins || 0));
 
             if (sorted.length === 0) {
                 list.innerHTML = '<p class="p-4 text-sm text-slate-500 text-center">Zatím zde nejsou žádní hráči.</p>';
@@ -1168,6 +1403,7 @@
 
             list.innerHTML = sorted.map((u, idx) => {
                 const isMe = currentUser && u.uid === currentUser.uid;
+                const isUserAdmin = adminUids.has(u.uid);
                 const medal = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `<span class="text-slate-500 font-bold w-5 text-center">${idx + 1}.</span>`;
                 return `
                     <div class="px-4 py-3 flex items-center justify-between gap-2 ${isMe ? 'bg-emerald-950/40' : ''}">
@@ -1175,8 +1411,10 @@
                             <span class="text-base shrink-0">${medal}</span>
                             <span class="text-lg shrink-0">${u.avatar || '😎'}</span>
                             <div class="min-w-0">
-                                <p class="text-sm font-bold text-white truncate">
-                                    ${escapeHtml(u.nickname || 'Hráč')} ${isMe ? '<span class="text-[10px] text-emerald-400">(ty)</span>' : ''}
+                                <p class="text-sm font-bold text-white truncate flex items-center gap-1">
+                                    <span class="truncate">${escapeHtml(u.nickname || 'Hráč')}</span>
+                                    ${isUserAdmin ? '<span title="Správce Doupěte" class="text-[11px] text-violet-400">🛡️</span>' : ''}
+                                    ${isMe ? '<span class="text-[10px] text-emerald-400">(ty)</span>' : ''}
                                 </p>
                                 <p class="text-[11px] text-slate-400">Výher: ${u.wins || 0} • Her: ${u.gamesPlayed || 0}</p>
                             </div>
@@ -1252,8 +1490,151 @@
         }
 
         // ==========================================
-        // 10. PŘIPOJENÍ, PŘISEDNUTÍ A OPUŠTĚNÍ STÁLÉHO STOLU
+        // 10. PŘIPOJENÍ, PŘISEDNUTÍ, OPUŠTĚNÍ A BEZPEČNÉ ODSTRANĚNÍ HRÁČE ZE STOLU
         // ==========================================
+        async function removePlayerFromTableById(tableId, targetUid, reasonMessage = null) {
+            const room = await readRoom(tableId);
+            if (!room) return;
+
+            const wasPlayer = (room.players || []).some(p => p.uid === targetUid);
+            const wasSpec = (room.spectators || []).some(s => s.uid === targetUid);
+            if (!wasPlayer && !wasSpec) return;
+
+            const removedEntry = (room.players || []).find(p => p.uid === targetUid)
+                || (room.spectators || []).find(s => s.uid === targetUid);
+
+            const players = (room.players || []).filter(p => p.uid !== targetUid);
+            const spectators = (room.spectators || []).filter(s => s.uid !== targetUid);
+            const newHost = players.length > 0
+                ? (players.some(p => p.uid === room.hostUid) ? room.hostUid : players[0].uid)
+                : null;
+
+            const chat = [...(room.chat || []).slice(-38), {
+                sender: 'Systém',
+                text: reasonMessage || `${removedEntry?.nickname || 'Hráč'} opustil stůl.`,
+                time: Date.now(),
+                system: true
+            }];
+
+            const updatePayload = {
+                players,
+                spectators,
+                hostUid: newHost,
+                chat
+            };
+
+            if (players.length === 0) {
+                updatePayload.status = 'waiting';
+                updatePayload.pot = 0;
+                updatePayload.gameState = null;
+            } else if (room.status === 'playing' && wasPlayer) {
+                if (players.length === 1) {
+                    const survivor = players[0];
+                    const survivorData = await readUser(survivor.uid);
+                    if (survivorData && (room.pot || 0) > 0) {
+                        await writeUserUpdate(survivor.uid, {
+                            credits: (survivorData.credits || 0) + (room.pot || 0),
+                            wins: (survivorData.wins || 0) + 1
+                        });
+                    }
+                    updatePayload.status = 'round_end';
+                    updatePayload.gameState = {
+                        ...(room.gameState || {}),
+                        activePlayerUid: null,
+                        summaryText: `🏆 ${survivor.nickname} vyhrává bank ${room.pot || 0} 🪙 (zůstal u stolu poslední)!`,
+                        lastRevealMessage: `${survivor.nickname} bere celý bank.`
+                    };
+                } else {
+                    // Víc než 1 hráč zbývá — plynule posuneme tah, aby se hra nezasekla
+                    const gs = room.gameState || {};
+                    if (room.gameType === 'kostky') {
+                        const rolls = { ...(gs.rolls || {}) };
+                        delete rolls[targetUid];
+                        const nextUnrolled = players.find(p => !rolls[p.uid]);
+                        if (nextUnrolled) {
+                            updatePayload.gameState = {
+                                ...gs,
+                                rolls,
+                                activePlayerUid: gs.activePlayerUid === targetUid ? nextUnrolled.uid : gs.activePlayerUid
+                            };
+                        } else {
+                            // Všichni zbývající už odházeli — vyhodnotíme vítěze
+                            let maxSum = -1;
+                            let winnerUids = [];
+                            for (const p of players) {
+                                const s = rolls[p.uid]?.sum ?? -1;
+                                if (s > maxSum) { maxSum = s; winnerUids = [p.uid]; }
+                                else if (s === maxSum) { winnerUids.push(p.uid); }
+                            }
+                            const pot = room.pot || 0;
+                            const baseShare = Math.floor(pot / winnerUids.length);
+                            const remainder = pot % winnerUids.length;
+                            for (let i = 0; i < winnerUids.length; i++) {
+                                const wUid = winnerUids[i];
+                                const uData = await readUser(wUid);
+                                if (uData) {
+                                    await writeUserUpdate(wUid, {
+                                        credits: (uData.credits || 0) + baseShare + (i === 0 ? remainder : 0),
+                                        wins: (uData.wins || 0) + 1
+                                    });
+                                }
+                            }
+                            const winnerNames = winnerUids.map(u => players.find(p => p.uid === u)?.nickname || 'Hráč').join(' & ');
+                            updatePayload.status = 'round_end';
+                            updatePayload.gameState = {
+                                ...gs,
+                                rolls,
+                                activePlayerUid: null,
+                                winnerUids,
+                                summaryText: `🏆 ${winnerNames} vyhrává bank ${pot} 🪙 se součtem ${maxSum}!`
+                            };
+                        }
+                    } else if (room.gameType === 'machacek') {
+                        const aliveUids = (gs.aliveUids || []).filter(id => id !== targetUid);
+                        if (aliveUids.length <= 1) {
+                            const wUid = aliveUids[0];
+                            const winner = players.find(p => p.uid === wUid);
+                            const pot = room.pot || 0;
+                            if (wUid) {
+                                const uData = await readUser(wUid);
+                                if (uData) {
+                                    await writeUserUpdate(wUid, {
+                                        credits: (uData.credits || 0) + pot,
+                                        wins: (uData.wins || 0) + 1
+                                    });
+                                }
+                            }
+                            updatePayload.status = 'round_end';
+                            updatePayload.gameState = {
+                                ...gs,
+                                aliveUids,
+                                activePlayerUid: null,
+                                summaryText: `🏆 ${winner?.nickname || 'Hráč'} vyhrál Macháčka a bere bank ${pot} 🪙!`,
+                                lastRevealMessage: 'Ostatní hráči odešli ze hry.'
+                            };
+                        } else if (gs.activePlayerUid === targetUid || gs.lastDeclarerUid === targetUid) {
+                            updatePayload.gameState = {
+                                ...gs,
+                                aliveUids,
+                                activePlayerUid: aliveUids[0],
+                                phase: 'roll',
+                                pendingRoll: null,
+                                actualRoll: null,
+                                actualValue: null,
+                                declaredValue: null,
+                                lastDeclarerUid: null,
+                                lastRevealMessage: 'Hráč na tahu opustil stůl — začíná nový rozhoz.'
+                            };
+                        } else {
+                            updatePayload.gameState = { ...gs, aliveUids };
+                        }
+                    }
+                }
+            }
+
+            await writeRoomUpdate(tableId, updatePayload);
+        }
+
         window.joinFixedTable = async function(tableId) {
             if (!currentUser || !userProfile || isActionLocked) return;
             isActionLocked = true;
@@ -1271,8 +1652,6 @@
                 const isPlaying = room.status === 'playing';
                 const canAfford = (userProfile.credits || 0) >= (room.bet || 2);
                 const hasSeat = players.length < 6;
-
-                // Povinný režim Diváka, pokud hra běží nebo hráč nemá kredity/místo
                 const joinAsPlayer = !isPlaying && canAfford && hasSeat;
 
                 const entry = {
@@ -1406,18 +1785,17 @@
             }
         };
 
-        // Přidání cvičného bota v lokálním Demo režimu (pro vyzkoušení her sólo)
         window.addDemoBot = async function() {
             if (!isLocalDemo || !currentRoomId || !currentRoomData) return;
             if (currentRoomData.status === 'playing') {
                 showToast("Bota lze přidat jen před začátkem kola.", "info");
                 return;
             }
-            const botPool = Object.values(allUsersMap).filter(u => u.isBot);
+            const botPool = Object.values(allUsersMap).filter(u => u.isBot && !u.banned);
             const seatedIds = new Set((currentRoomData.players || []).map(p => p.uid));
             const availableBot = botPool.find(b => !seatedIds.has(b.uid));
             if (!availableBot) {
-                showToast("Všichni cviční boti už sedí u stolu.", "info");
+                showToast("Všichni dostupní cviční boti už sedí u stolu.", "info");
                 return;
             }
             const players = [...(currentRoomData.players || []), {
@@ -1452,7 +1830,18 @@
                     leaveRoomLocal();
                     return;
                 }
-                currentRoomData = { id: snap.id, ...snap.data() };
+                const data = { id: snap.id, ...snap.data() };
+                const inRoom = (data.players || []).some(p => p.uid === currentUser?.uid)
+                    || (data.spectators || []).some(s => s.uid === currentUser?.uid);
+
+                // Pokud byl uživatel vyhozen správcem nebo byl stůl resetován
+                if (!inRoom) {
+                    leaveRoomLocal();
+                    showToast("Byl jsi odebrán ze stolu (vyhození nebo reset správcem).", "info");
+                    return;
+                }
+
+                currentRoomData = data;
                 renderRoomUI();
             }, (err) => {
                 console.error("Chyba sledování stolu:", err);
@@ -1480,53 +1869,10 @@
                 return;
             }
             const rId = currentRoomId;
-            const room = currentRoomData;
             leaveRoomLocal();
 
             try {
-                const players = (room.players || []).filter(p => p.uid !== currentUser.uid);
-                const spectators = (room.spectators || []).filter(s => s.uid !== currentUser.uid);
-                const newHost = players.length > 0
-                    ? (players.some(p => p.uid === room.hostUid) ? room.hostUid : players[0].uid)
-                    : null;
-
-                const chat = [...(room.chat || []).slice(-39), {
-                    sender: 'Systém',
-                    text: `${userProfile.nickname} opustil stůl.`,
-                    time: Date.now(),
-                    system: true
-                }];
-
-                const updatePayload = {
-                    players,
-                    spectators,
-                    hostUid: newHost,
-                    chat
-                };
-
-                // Pokud nezůstali žádní hráči, nebo v běžící hře zbyl poslední hráč
-                if (players.length === 0) {
-                    updatePayload.status = 'waiting';
-                    updatePayload.pot = 0;
-                    updatePayload.gameState = null;
-                } else if (room.status === 'playing' && players.length === 1) {
-                    const survivor = players[0];
-                    const survivorData = await readUser(survivor.uid);
-                    if (survivorData && (room.pot || 0) > 0) {
-                        await writeUserUpdate(survivor.uid, {
-                            credits: (survivorData.credits || 0) + (room.pot || 0),
-                            wins: (survivorData.wins || 0) + 1
-                        });
-                    }
-                    updatePayload.status = 'round_end';
-                    updatePayload.gameState = {
-                        ...(room.gameState || {}),
-                        summaryText: `🏆 ${survivor.nickname} vyhrává bank ${room.pot || 0} 🪙 (soupeř opustil stůl)!`,
-                        lastRevealMessage: `${survivor.nickname} zůstal u stolu poslední a bere celý bank.`
-                    };
-                }
-
-                await writeRoomUpdate(rId, updatePayload);
+                await removePlayerFromTableById(rId, currentUser.uid, `${userProfile?.nickname || 'Hráč'} opustil stůl.`);
             } catch (err) {
                 console.error("Chyba při opuštění stolu:", err);
             }
@@ -1550,7 +1896,18 @@
             document.getElementById('room-pot-display').textContent = room.pot || 0;
             document.getElementById('room-my-role').textContent = isPlayer ? (isHost ? 'Hráč (Správce stolu)' : 'Hráč') : '👀 Divák';
 
-            // Tlačítko pro přidání bota v lokálním Demo režimu
+            // Admin tlačítka přímo v místnosti
+            const adminResetBtn = document.getElementById('room-admin-reset-btn');
+            const adminClearChatBtn = document.getElementById('room-admin-clear-chat-btn');
+            if (isAdmin) {
+                adminResetBtn.classList.remove('hidden');
+                adminClearChatBtn.classList.remove('hidden');
+            } else {
+                adminResetBtn.classList.add('hidden');
+                adminClearChatBtn.classList.add('hidden');
+            }
+
+            // Tlačítko pro přidání bota v Demo režimu
             const addBotBtn = document.getElementById('add-demo-bot-btn');
             if (isLocalDemo && !isPlaying) {
                 addBotBtn.classList.remove('hidden');
@@ -1566,7 +1923,7 @@
                 specBanner.classList.add('hidden');
             }
 
-            // Tlačítko pro přisednutí / odstoupení
+            // Přisednutí / Odstoupení
             const roleActionArea = document.getElementById('room-role-action-area');
             if (!isPlaying) {
                 if (isPlayer) {
@@ -1605,9 +1962,14 @@
                 playersList.innerHTML = players.map(p => {
                     const liveUser = allUsersMap[p.uid];
                     const pCredits = liveUser ? liveUser.credits : '—';
+                    const pName = liveUser?.nickname || p.nickname;
+                    const pAvatar = liveUser?.avatar || p.avatar || '😎';
                     const isTurn = isPlaying && gs.activePlayerUid === p.uid;
                     const isEliminated = isPlaying && room.gameType === 'machacek' && Array.isArray(gs.aliveUids) && !gs.aliveUids.includes(p.uid);
                     const crown = room.hostUid === p.uid ? '<span title="Správce stolu" class="text-amber-400 text-xs">👑</span>' : '';
+                    const kickBtn = isAdmin && p.uid !== currentUser.uid
+                        ? `<button onclick="adminKickFromTable('${room.id}', '${p.uid}')" title="Vyhodit hráče ze stolu" class="px-1.5 py-0.5 rounded bg-rose-950 hover:bg-rose-800 text-rose-300 text-[11px] font-bold transition">👢</button>`
+                        : '';
                     return `
                         <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border ${isTurn
                             ? 'bg-emerald-950/70 border-emerald-500/70'
@@ -1615,13 +1977,16 @@
                                 ? 'bg-slate-950/40 border-slate-800 opacity-50'
                                 : 'bg-slate-950/80 border-slate-800'}">
                             <div class="flex items-center gap-2 min-w-0">
-                                <span class="text-lg">${p.avatar || '😎'}</span>
-                                <span class="text-sm font-semibold text-white truncate ${isEliminated ? 'line-through text-slate-400' : ''}">${escapeHtml(p.nickname)}</span>
+                                <span class="text-lg">${pAvatar}</span>
+                                <span class="text-sm font-semibold text-white truncate ${isEliminated ? 'line-through text-slate-400' : ''}">${escapeHtml(pName)}</span>
                                 ${crown}
                                 ${isTurn ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-600 text-white font-bold">Na tahu</span>' : ''}
                                 ${isEliminated ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-rose-900/70 text-rose-300 font-bold">Venku</span>' : ''}
                             </div>
-                            <span class="text-xs font-bold text-amber-300 shrink-0">🪙 ${pCredits}</span>
+                            <div class="flex items-center gap-1.5 shrink-0">
+                                <span class="text-xs font-bold text-amber-300">🪙 ${pCredits}</span>
+                                ${kickBtn}
+                            </div>
                         </div>
                     `;
                 }).join('');
@@ -1634,34 +1999,47 @@
             document.getElementById('room-spectators-count').textContent = spectators.length;
             if (spectators.length > 0) {
                 specSection.classList.remove('hidden');
-                specList.innerHTML = spectators.map(s => `
-                    <span class="px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-300">
-                        ${s.avatar || '👀'} ${escapeHtml(s.nickname)}
-                    </span>
-                `).join('');
+                specList.innerHTML = spectators.map(s => {
+                    const liveUser = allUsersMap[s.uid];
+                    const sName = liveUser?.nickname || s.nickname;
+                    const sAvatar = liveUser?.avatar || s.avatar || '👀';
+                    const kickBtn = isAdmin && s.uid !== currentUser.uid
+                        ? `<button onclick="adminKickFromTable('${room.id}', '${s.uid}')" title="Vyhodit diváka" class="ml-1 text-rose-400 hover:text-rose-200">✕</button>`
+                        : '';
+                    return `
+                        <span class="px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-300 inline-flex items-center">
+                            ${sAvatar} ${escapeHtml(sName)}${kickBtn}
+                        </span>
+                    `;
+                }).join('');
             } else {
                 specSection.classList.add('hidden');
             }
 
-            // Chat
+            // Chat (s možností mazání jednotlivých zpráv pro správce)
             const chatBox = document.getElementById('chat-messages');
-            chatBox.innerHTML = (room.chat || []).map(msg => {
+            chatBox.innerHTML = (room.chat || []).map((msg, idx) => {
+                const delBtn = isAdmin
+                    ? `<button onclick="adminDeleteChatMessage('${room.id}', ${idx})" title="Smazat zprávu" class="ml-1.5 text-[10px] text-slate-500 hover:text-rose-400 transition">🗑️</button>`
+                    : '';
                 if (msg.system) {
-                    return `<div class="text-center text-[11px] text-slate-400 italic py-0.5">— ${escapeHtml(msg.text)} —</div>`;
+                    return `<div class="text-center text-[11px] text-slate-400 italic py-0.5">— ${escapeHtml(msg.text)} —${delBtn}</div>`;
                 }
                 const roleTag = msg.role === 'Divák'
                     ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 ml-1">Divák</span>`
                     : `<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 ml-1">Hráč</span>`;
                 return `
-                    <div class="bg-slate-950/60 rounded-xl px-3 py-1.5">
-                        <span class="font-bold text-emerald-400 text-xs">${msg.avatar || ''} ${escapeHtml(msg.sender)}</span>${roleTag}
-                        <span class="text-slate-200 text-xs ml-1.5 break-words">${escapeHtml(msg.text)}</span>
+                    <div class="bg-slate-950/60 rounded-xl px-3 py-1.5 flex items-start justify-between gap-2">
+                        <div class="min-w-0">
+                            <span class="font-bold text-emerald-400 text-xs">${msg.avatar || ''} ${escapeHtml(msg.sender)}</span>${roleTag}
+                            <span class="text-slate-200 text-xs ml-1.5 break-words">${escapeHtml(msg.text)}</span>
+                        </div>
+                        ${delBtn}
                     </div>
                 `;
             }).join('');
             chatBox.scrollTop = chatBox.scrollHeight;
 
-            // Vykreslení herního stolu podle typu hry
             if (room.gameType === 'kostky') {
                 renderKostkyTable(room, isPlayer, isHost);
             } else {
@@ -1715,12 +2093,17 @@
                 const movedToSpec = [...(room.spectators || [])];
                 const chat = [...(room.chat || []).slice(-35)];
 
-                // Ověříme kredity všech sedících hráčů
                 for (const p of seated) {
                     const uData = await readUser(p.uid);
                     const credits = uData?.credits || 0;
-                    if (credits >= bet) {
-                        eligiblePlayers.push({ ...p, currentCredits: credits, gamesPlayed: uData?.gamesPlayed || 0 });
+                    if (uData && !uData.banned && credits >= bet) {
+                        eligiblePlayers.push({
+                            uid: p.uid,
+                            nickname: uData.nickname || p.nickname,
+                            avatar: uData.avatar || p.avatar,
+                            currentCredits: credits,
+                            gamesPlayed: uData.gamesPlayed || 0
+                        });
                     } else {
                         movedToSpec.push({ uid: p.uid, nickname: p.nickname, avatar: p.avatar });
                         chat.push({
@@ -1744,7 +2127,6 @@
                     return;
                 }
 
-                // Odečteme sázky do banku
                 const pot = eligiblePlayers.length * bet;
                 for (const p of eligiblePlayers) {
                     await writeUserUpdate(p.uid, {
@@ -1760,7 +2142,7 @@
                 if (room.gameType === 'kostky') {
                     gameState = {
                         activePlayerUid: firstUid,
-                        rolls: {}, // uid -> { dice: [d1, d2, d3], sum }
+                        rolls: {},
                         lastRollUid: null,
                         winnerUids: [],
                         summaryText: ''
@@ -1769,7 +2151,7 @@
                     gameState = {
                         aliveUids: cleanPlayers.map(p => p.uid),
                         activePlayerUid: firstUid,
-                        phase: 'roll', // 'roll' | 'choose' | 'declare'
+                        phase: 'roll',
                         pendingRoll: null,
                         actualRoll: null,
                         actualValue: null,
@@ -1961,7 +2343,6 @@
                 return;
             }
 
-            // Všichni odházeli — vyhodnocení vítězů
             let maxSum = -1;
             let winnerUids = [];
             for (const p of players) {
@@ -2115,7 +2496,6 @@
 
                 center.innerHTML = `${revealBox}${declaredBox}${secretDiceHtml}`;
 
-                // Ovládání pro Macháčka
                 if (!isMyTurn) {
                     controls.innerHTML = `<p class="text-xs text-emerald-200/75">${isPlayer ? 'Čekáš na tah soupeře...' : 'Sleduješ Macháčka jako divák.'}</p>`;
                     return;
@@ -2141,7 +2521,6 @@
                     `;
                 } else if (gs.phase === 'declare') {
                     const currentRank = gs.declaredValue ? getMachacekRank(gs.declaredValue) : -1;
-                    // Při nahlášeném Macháčkovi (21) může další hráč hlásit opět 21 (přehození Macháčkem)
                     const validValues = MACHACEK_ORDER.filter((val, idx) =>
                         gs.declaredValue === 21 ? val === 21 : idx > currentRank
                     );
@@ -2243,7 +2622,6 @@
             const declarerLied = actualRank < declaredRank;
 
             const loserUid = declarerLied ? gs.lastDeclarerUid : doubterUid;
-            const loser = players.find(p => p.uid === loserUid);
 
             const revealMsg = declarerLied
                 ? `🚨 ODKRYTO! ${declarer?.nickname} blafoval (hodil ${getMachacekLabel(gs.actualValue)}, hlásil ${getMachacekLabel(gs.declaredValue)}) — vypadává z kola!`
@@ -2292,7 +2670,6 @@
                 return;
             }
 
-            // Pokračuje další podkolo se zbývajícími hráči
             const nextStarter = aliveUids[0];
             await writeRoomUpdate(currentRoomId, {
                 gameState: {
@@ -2353,7 +2730,532 @@
         };
 
         // ==========================================
-        // 15. AUTOMATICKÉ TAHY BOTŮ (JEN V LOKÁLNÍM DEMO REŽIMU)
+        // 15. ADMIN PANEL — SPRÁVA ÚČTŮ, STOLŮ A CHATU
+        // ==========================================
+        function openAdminModal() {
+            if (!isAdmin) return;
+            document.getElementById('admin-modal').classList.remove('hidden');
+            renderAdminPanel();
+        }
+
+        function closeAdminModal() {
+            document.getElementById('admin-modal').classList.add('hidden');
+        }
+
+        function refreshAdminPanelIfOpen() {
+            const modal = document.getElementById('admin-modal');
+            if (isAdmin && modal && !modal.classList.contains('hidden')) {
+                renderAdminPanel();
+            }
+        }
+
+        function switchAdminTab(tab) {
+            adminActiveTab = tab;
+            const usersTabBtn = document.getElementById('admin-tab-users-btn');
+            const tablesTabBtn = document.getElementById('admin-tab-tables-btn');
+            const usersPanel = document.getElementById('admin-panel-users');
+            const tablesPanel = document.getElementById('admin-panel-tables');
+
+            if (tab === 'users') {
+                usersTabBtn.className = 'px-4 py-2.5 text-sm font-bold border-b-2 border-violet-400 text-violet-300 transition';
+                tablesTabBtn.className = 'px-4 py-2.5 text-sm font-bold border-b-2 border-transparent text-slate-400 hover:text-white transition';
+                usersPanel.classList.remove('hidden');
+                tablesPanel.classList.add('hidden');
+            } else {
+                tablesTabBtn.className = 'px-4 py-2.5 text-sm font-bold border-b-2 border-violet-400 text-violet-300 transition';
+                usersTabBtn.className = 'px-4 py-2.5 text-sm font-bold border-b-2 border-transparent text-slate-400 hover:text-white transition';
+                tablesPanel.classList.remove('hidden');
+                usersPanel.classList.add('hidden');
+            }
+            renderAdminPanel();
+        }
+
+        function findUserTableInfo(uid) {
+            for (const cfg of FIXED_TABLES_CONFIG) {
+                const room = fixedTablesMap[cfg.id];
+                if (!room) continue;
+                if ((room.players || []).some(p => p.uid === uid)) {
+                    return { tableId: cfg.id, tableName: cfg.name, role: 'Hráč' };
+                }
+                if ((room.spectators || []).some(s => s.uid === uid)) {
+                    return { tableId: cfg.id, tableName: cfg.name, role: 'Divák' };
+                }
+            }
+            return null;
+        }
+
+        function renderAdminPanel() {
+            if (!isAdmin) return;
+            const allUsers = Object.values(allUsersMap);
+            document.getElementById('admin-users-count').textContent = allUsers.length;
+
+            if (adminActiveTab === 'users') {
+                renderAdminUsersList(allUsers);
+            } else {
+                renderAdminTablesList();
+            }
+        }
+
+        function renderAdminUsersList(allUsers) {
+            const container = document.getElementById('admin-users-list');
+            const search = (document.getElementById('admin-user-search')?.value || '').trim().toLowerCase();
+            const filter = document.getElementById('admin-user-filter')?.value || 'all';
+
+            const filtered = allUsers.filter(u => {
+                const tableInfo = findUserTableInfo(u.uid);
+                if (filter === 'active' && u.banned) return false;
+                if (filter === 'banned' && !u.banned) return false;
+                if (filter === 'at_table' && !tableInfo) return false;
+                if (search) {
+                    const hay = `${u.nickname || ''} ${u.uid}`.toLowerCase();
+                    if (!hay.includes(search)) return false;
+                }
+                return true;
+            }).sort((a, b) => (a.nickname || '').localeCompare(b.nickname || '', 'cs'));
+
+            if (filtered.length === 0) {
+                container.innerHTML = '<p class="text-sm text-slate-500 text-center py-8">Žádný účet neodpovídá filtru.</p>';
+                return;
+            }
+
+            container.innerHTML = filtered.map(u => {
+                const isSelf = currentUser && u.uid === currentUser.uid;
+                const isTargetAdmin = adminUids.has(u.uid);
+                const tableInfo = findUserTableInfo(u.uid);
+
+                return `
+                    <div class="bg-slate-950/85 border ${u.banned ? 'border-rose-700/60' : 'border-slate-800'} rounded-2xl p-4 space-y-3">
+                        <div class="flex flex-wrap items-start justify-between gap-3">
+                            <div class="flex items-center gap-3 min-w-0">
+                                <span class="text-2xl shrink-0">${u.avatar || '😎'}</span>
+                                <div class="min-w-0">
+                                    <div class="flex items-center gap-1.5 flex-wrap">
+                                        <span class="font-extrabold text-white text-sm sm:text-base">${escapeHtml(u.nickname || 'Hráč')}</span>
+                                        ${isTargetAdmin ? '<span class="px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-violet-500/25 text-violet-300 border border-violet-500/40">🛡️ Správce</span>' : ''}
+                                        ${isSelf ? '<span class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-emerald-500/20 text-emerald-300">Ty</span>' : ''}
+                                        ${u.banned ? '<span class="px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-rose-500/25 text-rose-300 border border-rose-500/40">🚫 Zabanován</span>' : ''}
+                                        ${tableInfo ? `<span class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-amber-500/20 text-amber-300">🎲 ${tableInfo.tableName} (${tableInfo.role})</span>` : ''}
+                                    </div>
+                                    <p class="text-[11px] text-slate-500 font-mono truncate mt-0.5">UID: ${escapeHtml(u.uid)} • Výher: ${u.wins || 0} / Her: ${u.gamesPlayed || 0}</p>
+                                    ${u.banned && u.banReason ? `<p class="text-xs text-rose-300 mt-1">Důvod banu: ${escapeHtml(u.banReason)}</p>` : ''}
+                                </div>
+                            </div>
+
+                            <!-- Aktuální kredity -->
+                            <div class="px-3 py-1.5 rounded-xl bg-slate-900 border border-amber-500/40 text-amber-300 font-black text-sm shrink-0">
+                                🪙 ${u.credits || 0}
+                            </div>
+                        </div>
+
+                        <!-- Řádek 1: Úprava kreditů -->
+                        <div class="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-800/80">
+                            <span class="text-xs text-slate-400 font-semibold mr-1">Kredity:</span>
+                            <button onclick="adminAdjustCredits('${u.uid}', -10)" class="px-2.5 py-1 rounded-lg bg-rose-950/70 hover:bg-rose-900 border border-rose-700/40 text-rose-200 text-xs font-bold transition">-10</button>
+                            <button onclick="adminAdjustCredits('${u.uid}', -5)" class="px-2.5 py-1 rounded-lg bg-rose-950/70 hover:bg-rose-900 border border-rose-700/40 text-rose-200 text-xs font-bold transition">-5</button>
+                            <button onclick="adminAdjustCredits('${u.uid}', 5)" class="px-2.5 py-1 rounded-lg bg-emerald-950/70 hover:bg-emerald-900 border border-emerald-700/40 text-emerald-200 text-xs font-bold transition">+5</button>
+                            <button onclick="adminAdjustCredits('${u.uid}', 10)" class="px-2.5 py-1 rounded-lg bg-emerald-950/70 hover:bg-emerald-900 border border-emerald-700/40 text-emerald-200 text-xs font-bold transition">+10</button>
+                            <button onclick="adminAdjustCredits('${u.uid}', 50)" class="px-2.5 py-1 rounded-lg bg-amber-950/70 hover:bg-amber-900 border border-amber-600/40 text-amber-200 text-xs font-bold transition">+50</button>
+
+                            <div class="flex items-center gap-1 ml-auto">
+                                <input type="number" id="admin-credit-input-${u.uid}" min="0" max="999999" value="${u.credits || 0}"
+                                    class="w-20 px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-white text-xs font-bold text-center focus:outline-none focus:border-amber-400">
+                                <button onclick="adminSetExactCredits('${u.uid}')" class="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold transition">
+                                    Nastavit
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Řádek 2: Správa účtu (Přejmenovat, Vyhodit, Ban/Unban, Smazat) -->
+                        <div class="flex flex-wrap items-center gap-2">
+                            <button onclick="openAdminRenameModal('${u.uid}')"
+                                class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold transition">
+                                ✏️ Přejmenovat
+                            </button>
+
+                            ${tableInfo && !isSelf ? `
+                                <button onclick="adminKickFromTable('${tableInfo.tableId}', '${u.uid}')"
+                                    class="px-3 py-1.5 rounded-lg bg-amber-600/25 hover:bg-amber-600/40 border border-amber-500/40 text-amber-200 text-xs font-bold transition">
+                                    👢 Vyhodit ze stolu
+                                </button>
+                            ` : ''}
+
+                            ${!isSelf && !isTargetAdmin ? (
+                                u.banned
+                                    ? `<button onclick="adminUnbanUser('${u.uid}')" class="px-3 py-1.5 rounded-lg bg-emerald-600/30 hover:bg-emerald-600/50 border border-emerald-500/50 text-emerald-200 text-xs font-bold transition">✅ Unban</button>`
+                                    : `<button onclick="openAdminBanModal('${u.uid}')" class="px-3 py-1.5 rounded-lg bg-rose-600/25 hover:bg-rose-600/40 border border-rose-500/40 text-rose-200 text-xs font-bold transition">🚫 Ban</button>`
+                            ) : ''}
+
+                            ${!isSelf && !isTargetAdmin ? `
+                                <button onclick="openAdminDeleteUserModal('${u.uid}')"
+                                    class="px-3 py-1.5 rounded-lg bg-rose-950/90 hover:bg-rose-800 border border-rose-700/60 text-rose-200 text-xs font-bold transition ml-auto">
+                                    🗑️ Smazat účet
+                                </button>
+                            ` : ''}
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function renderAdminTablesList() {
+            const container = document.getElementById('admin-tables-list');
+            container.innerHTML = FIXED_TABLES_CONFIG.map(cfg => {
+                const room = fixedTablesMap[cfg.id];
+                const players = room?.players || [];
+                const specs = room?.spectators || [];
+                const chat = room?.chat || [];
+                const statusLabel = room?.status === 'playing' ? 'Probíhá hra' : room?.status === 'round_end' ? 'Konec kola' : 'Čeká na hráče';
+
+                const playersHtml = players.length > 0
+                    ? players.map(p => `
+                        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white">
+                            ${p.avatar || '😎'} ${escapeHtml(p.nickname)}
+                            <button onclick="adminKickFromTable('${cfg.id}', '${p.uid}')" title="Vyhodit" class="text-rose-400 hover:text-rose-200 font-bold">✕</button>
+                        </span>
+                    `).join('')
+                    : '<span class="text-xs text-slate-500">Nikdo nesedí</span>';
+
+                const specsHtml = specs.length > 0
+                    ? specs.map(s => `
+                        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-xs text-slate-300">
+                            ${s.avatar || '👀'} ${escapeHtml(s.nickname)}
+                            <button onclick="adminKickFromTable('${cfg.id}', '${s.uid}')" title="Vyhodit" class="text-rose-400 hover:text-rose-200 font-bold">✕</button>
+                        </span>
+                    `).join('')
+                    : '<span class="text-xs text-slate-500">Žádní diváci</span>';
+
+                const recentChatHtml = chat.length > 0
+                    ? chat.slice(-8).map((msg, i) => {
+                        const realIdx = Math.max(0, chat.length - 8) + i;
+                        return `
+                            <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-900/90 text-xs">
+                                <div class="min-w-0 truncate">
+                                    <span class="font-bold ${msg.system ? 'text-slate-400' : 'text-emerald-400'}">${escapeHtml(msg.sender)}:</span>
+                                    <span class="text-slate-300 ml-1">${escapeHtml(msg.text)}</span>
+                                </div>
+                                <button onclick="adminDeleteChatMessage('${cfg.id}', ${realIdx})" title="Smazat zprávu" class="shrink-0 text-slate-500 hover:text-rose-400">🗑️</button>
+                            </div>
+                        `;
+                    }).join('')
+                    : '<p class="text-xs text-slate-500">Chat je prázdný.</p>';
+
+                return `
+                    <div class="bg-slate-950/85 border border-slate-800 rounded-2xl p-4 space-y-3.5">
+                        <div class="flex flex-wrap items-center justify-between gap-3">
+                            <div class="flex items-center gap-2.5">
+                                <span class="text-2xl">${cfg.icon}</span>
+                                <div>
+                                    <h4 class="font-extrabold text-white">${cfg.name}</h4>
+                                    <p class="text-xs text-slate-400">
+                                        Stav: <strong class="text-amber-300">${statusLabel}</strong> •
+                                        Bank: <strong class="text-amber-400">${room?.pot || 0} 🪙</strong> •
+                                        Sázka: <strong>${room?.bet ?? cfg.defaultBet} 🪙</strong>
+                                    </p>
+                                </div>
+                            </div>
+                            <div class="flex items-center gap-2">
+                                <button onclick="adminClearChat('${cfg.id}')"
+                                    class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold transition">
+                                    🧹 Smazat chat (${chat.length})
+                                </button>
+                                <button onclick="openAdminResetModal('${cfg.id}')"
+                                    class="px-3 py-1.5 rounded-xl bg-rose-600/30 hover:bg-rose-600/50 border border-rose-500/50 text-rose-200 text-xs font-bold transition">
+                                    🔄 Resetovat stůl
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-800/80">
+                            <div>
+                                <p class="text-[11px] font-bold uppercase text-slate-500 mb-1.5">Hráči u stolu (${players.length})</p>
+                                <div class="flex flex-wrap gap-1.5">${playersHtml}</div>
+                            </div>
+                            <div>
+                                <p class="text-[11px] font-bold uppercase text-slate-500 mb-1.5">Diváci (${specs.length})</p>
+                                <div class="flex flex-wrap gap-1.5">${specsHtml}</div>
+                            </div>
+                        </div>
+
+                        <div class="pt-2 border-t border-slate-800/80 space-y-1.5">
+                            <p class="text-[11px] font-bold uppercase text-slate-500">Poslední zprávy v chatu</p>
+                            <div class="space-y-1 max-h-40 overflow-y-auto">${recentChatHtml}</div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        // Univerzální modální dialog pro Admin akce (bez window.prompt/confirm)
+        function showAdminActionModal({ title, desc, confirmText, confirmClass, showInput = false, inputLabel = '', inputValue = '', inputPlaceholder = '', showCheckbox = false, checkboxLabel = '', checkboxDefault = true, onConfirm }) {
+            document.getElementById('admin-action-title').textContent = title;
+            document.getElementById('admin-action-desc').textContent = desc;
+
+            const confirmBtn = document.getElementById('confirm-admin-action-btn');
+            confirmBtn.textContent = confirmText || 'Potvrdit';
+            confirmBtn.className = `flex-1 py-2.5 rounded-xl font-bold text-sm transition shadow-lg ${confirmClass || 'bg-violet-600 hover:bg-violet-500 text-white'}`;
+
+            const inputWrap = document.getElementById('admin-action-input-wrap');
+            const inputEl = document.getElementById('admin-action-input');
+            if (showInput) {
+                document.getElementById('admin-action-input-label').textContent = inputLabel;
+                inputEl.value = inputValue;
+                inputEl.placeholder = inputPlaceholder;
+                inputWrap.classList.remove('hidden');
+                setTimeout(() => inputEl.focus(), 50);
+            } else {
+                inputWrap.classList.add('hidden');
+            }
+
+            const cbWrap = document.getElementById('admin-action-checkbox-wrap');
+            const cbEl = document.getElementById('admin-action-checkbox');
+            if (showCheckbox) {
+                document.getElementById('admin-action-checkbox-label').textContent = checkboxLabel;
+                cbEl.checked = checkboxDefault;
+                cbWrap.classList.remove('hidden');
+            } else {
+                cbWrap.classList.add('hidden');
+            }
+
+            pendingAdminConfirmHandler = onConfirm;
+            document.getElementById('admin-action-modal').classList.remove('hidden');
+        }
+
+        function closeAdminActionModal() {
+            document.getElementById('admin-action-modal').classList.add('hidden');
+            pendingAdminConfirmHandler = null;
+        }
+
+        // Admin funkce: Kredity
+        window.adminAdjustCredits = async function(uid, delta) {
+            if (!isAdmin) return;
+            const target = allUsersMap[uid];
+            if (!target) return;
+            const nextCredits = Math.max(0, (target.credits || 0) + Number(delta));
+            try {
+                await writeUserUpdate(uid, { credits: nextCredits });
+                showToast(`Kredity hráče ${target.nickname} upraveny na ${nextCredits} 🪙.`, "gold");
+            } catch (err) {
+                console.error("Admin chyba úpravy kreditů:", err);
+                showToast("Nepodařilo se upravit kredity.", "error");
+            }
+        };
+
+        window.adminSetExactCredits = async function(uid) {
+            if (!isAdmin) return;
+            const target = allUsersMap[uid];
+            const input = document.getElementById(`admin-credit-input-${uid}`);
+            if (!target || !input) return;
+            const val = Math.max(0, Math.floor(Number(input.value) || 0));
+            try {
+                await writeUserUpdate(uid, { credits: val });
+                showToast(`Hráč ${target.nickname} má nyní přesně ${val} 🪙.`, "gold");
+            } catch (err) {
+                console.error("Admin chyba nastavení kreditů:", err);
+                showToast("Nepodařilo se nastavit kredity.", "error");
+            }
+        };
+
+        // Admin funkce: Přejmenování (aktualizuje profil i přezdívku u všech stolů)
+        window.openAdminRenameModal = function(uid) {
+            if (!isAdmin) return;
+            const target = allUsersMap[uid];
+            if (!target) return;
+            showAdminActionModal({
+                title: '✏️ Přejmenovat účet',
+                desc: `Zadej novou přezdívku (3–20 znaků) pro hráče ${target.nickname}.`,
+                confirmText: 'Uložit přezdívku',
+                showInput: true,
+                inputLabel: 'Nová přezdívka',
+                inputValue: target.nickname || '',
+                inputPlaceholder: 'Např. NovyHrac',
+                onConfirm: async (val) => {
+                    const newNick = (val || '').trim();
+                    if (newNick.length < 3 || newNick.length > 20) {
+                        showToast("Přezdívka musí mít 3 až 20 znaků.", "error");
+                        return false;
+                    }
+                    await writeUserUpdate(uid, { nickname: newNick });
+                    // Aktualizujeme přezdívku i na všech stolech, kde hráč právě je
+                    for (const cfg of FIXED_TABLES_CONFIG) {
+                        const room = await readRoom(cfg.id);
+                        if (!room) continue;
+                        let changed = false;
+                        const players = (room.players || []).map(p => {
+                            if (p.uid === uid) { changed = true; return { ...p, nickname: newNick }; }
+                            return p;
+                        });
+                        const spectators = (room.spectators || []).map(s => {
+                            if (s.uid === uid) { changed = true; return { ...s, nickname: newNick }; }
+                            return s;
+                        });
+                        if (changed) {
+                            await writeRoomUpdate(cfg.id, { players, spectators });
+                        }
+                    }
+                    showToast(`Hráč byl přejmenován na "${newNick}".`, "success");
+                    return true;
+                }
+            });
+        };
+
+        // Admin funkce: Vyhození ze stolu
+        window.adminKickFromTable = async function(tableId, uid) {
+            if (!isAdmin || !tableId) return;
+            const target = allUsersMap[uid];
+            try {
+                await removePlayerFromTableById(
+                    tableId,
+                    uid,
+                    `🛡️ Správce vyhodil hráče ${target?.nickname || 'Hráč'} ze stolu.`
+                );
+                showToast(`Hráč ${target?.nickname || ''} byl vyhozen ze stolu.`, "info");
+            } catch (err) {
+                console.error("Admin chyba vyhození:", err);
+                showToast("Nepodařilo se vyhodit hráče.", "error");
+            }
+        };
+
+        // Admin funkce: Ban / Unban
+        window.openAdminBanModal = function(uid) {
+            if (!isAdmin) return;
+            const target = allUsersMap[uid];
+            if (!target) return;
+            showAdminActionModal({
+                title: `🚫 Zabanovat hráče ${target.nickname}`,
+                desc: 'Hráč bude okamžitě vyhozen ze všech stolů a ztratí přístup do hry, dokud mu ban nezrušíš.',
+                confirmText: 'Udělit ban',
+                confirmClass: 'bg-rose-600 hover:bg-rose-500 text-white',
+                showInput: true,
+                inputLabel: 'Důvod banu (uvidí hráč)',
+                inputValue: '',
+                inputPlaceholder: 'Např. Nevhodné chování v chatu...',
+                onConfirm: async (reasonVal) => {
+                    const reason = (reasonVal || '').trim() || 'Porušení pravidel klubu.';
+                    for (const cfg of FIXED_TABLES_CONFIG) {
+                        await removePlayerFromTableById(cfg.id, uid, `🚫 ${target.nickname} dostal ban a byl odstraněn ze stolu.`);
+                    }
+                    await writeUserUpdate(uid, { banned: true, banReason: reason });
+                    showToast(`Hráč ${target.nickname} byl zabanován.`, "error");
+                    return true;
+                }
+            });
+        };
+
+        window.adminUnbanUser = async function(uid) {
+            if (!isAdmin) return;
+            const target = allUsersMap[uid];
+            if (!target) return;
+            try {
+                await writeUserUpdate(uid, { banned: false, banReason: '' });
+                showToast(`Hráč ${target.nickname} byl odbanován.`, "success");
+            } catch (err) {
+                console.error("Admin chyba unbanu:", err);
+                showToast("Nepodařilo se zrušit ban.", "error");
+            }
+        };
+
+        // Admin funkce: Smazání účtu
+        window.openAdminDeleteUserModal = function(uid) {
+            if (!isAdmin) return;
+            const target = allUsersMap[uid];
+            if (!target) return;
+            showAdminActionModal({
+                title: `🗑️ Smazat účet ${target.nickname}`,
+                desc: 'Tato akce trvale smaže herní profil, kredity a statistiky hráče a okamžitě ho vyhodí ze všech stolů. (Pokud chceš odstranit i jeho přihlašovací e-mail, smaž ho také ve Firebase → Authentication → Users.)',
+                confirmText: 'Trvale smazat',
+                confirmClass: 'bg-rose-700 hover:bg-rose-600 text-white',
+                onConfirm: async () => {
+                    for (const cfg of FIXED_TABLES_CONFIG) {
+                        await removePlayerFromTableById(cfg.id, uid, `🗑️ Účet hráče ${target.nickname} byl smazán správcem.`);
+                    }
+                    await deleteUserRecord(uid);
+                    showToast(`Účet ${target.nickname} byl smazán.`, "info");
+                    return true;
+                }
+            });
+        };
+
+        // Admin funkce: Reset zaseklého stolu
+        window.openAdminResetModal = function(tableId) {
+            if (!isAdmin || !tableId) return;
+            const cfg = FIXED_TABLES_CONFIG.find(c => c.id === tableId);
+            const room = fixedTablesMap[tableId];
+            const hasActivePot = room && room.status === 'playing' && (room.pot || 0) > 0 && (room.players || []).length > 0;
+
+            showAdminActionModal({
+                title: `🔄 Resetovat stůl ${cfg?.name || tableId}`,
+                desc: 'Stůl se vrátí do čistého výchozího stavu, všichni hráči i diváci budou uvolněni a rozehrané kolo se zruší.',
+                confirmText: 'Resetovat stůl',
+                confirmClass: 'bg-rose-600 hover:bg-rose-500 text-white',
+                showCheckbox: hasActivePot,
+                checkboxLabel: `Vrátit sedícím hráčům vsazené kredity z banku (${room?.bet || 0} 🪙 každému)`,
+                checkboxDefault: true,
+                onConfirm: async (_, refundChecked) => {
+                    const liveRoom = await readRoom(tableId);
+                    if (hasActivePot && refundChecked && liveRoom) {
+                        const bet = liveRoom.bet || 0;
+                        for (const p of (liveRoom.players || [])) {
+                            const uData = await readUser(p.uid);
+                            if (uData) {
+                                await writeUserUpdate(p.uid, { credits: (uData.credits || 0) + bet });
+                            }
+                        }
+                    }
+                    await writeRoomUpdate(tableId, {
+                        status: 'waiting',
+                        pot: 0,
+                        hostUid: null,
+                        players: [],
+                        spectators: [],
+                        gameState: null,
+                        chat: [{
+                            sender: 'Systém',
+                            text: `🛡️ Stůl ${cfg?.name || ''} byl resetován správcem.`,
+                            time: Date.now(),
+                            system: true
+                        }]
+                    });
+                    showToast(`Stůl ${cfg?.name || ''} byl úspěšně resetován.`, "success");
+                    return true;
+                }
+            });
+        };
+
+        // Admin funkce: Mazání chatu (celého i jednotlivých zpráv)
+        window.adminClearChat = async function(tableId) {
+            if (!isAdmin || !tableId) return;
+            try {
+                await writeRoomUpdate(tableId, {
+                    chat: [{
+                        sender: 'Systém',
+                        text: '🛡️ Chat místnosti byl promazán správcem.',
+                        time: Date.now(),
+                        system: true
+                    }]
+                });
+                showToast("Chat místnosti byl smazán.", "info");
+            } catch (err) {
+                console.error("Chyba mazání chatu:", err);
+                showToast("Nepodařilo se smazat chat.", "error");
+            }
+        };
+
+        window.adminDeleteChatMessage = async function(tableId, msgIndex) {
+            if (!isAdmin || !tableId) return;
+            try {
+                const room = await readRoom(tableId);
+                if (!room || !Array.isArray(room.chat)) return;
+                const nextChat = room.chat.filter((_, i) => i !== msgIndex);
+                await writeRoomUpdate(tableId, { chat: nextChat });
+                showToast("Zpráva byla smazána.", "info");
+            } catch (err) {
+                console.error("Chyba mazání zprávy:", err);
+                showToast("Nepodařilo se smazat zprávu.", "error");
+            }
+        };
+
+        // ==========================================
+        // 16. AUTOMATICKÉ TAHY BOTŮ (JEN V LOKÁLNÍM DEMO REŽIMU)
         // ==========================================
         function scheduleDemoBotTurnIfNeeded() {
             if (!isLocalDemo || !currentRoomData || currentRoomData.status !== 'playing') return;
@@ -2397,22 +3299,19 @@
         }
 
         // ==========================================
-        // 16. EVENT LISTENERY UI A START APLIKACE
+        // 17. EVENT LISTENERY UI A START APLIKACE
         // ==========================================
         function bindUIEvents() {
-            // Avatary pro registraci
             renderAvatarPicker('avatar-picker', selectedAvatar, (av) => { selectedAvatar = av; });
 
-            // Přepínač karet přihlášení / registrace
             document.getElementById('tab-login-btn').addEventListener('click', () => switchAuthTab('login'));
             document.getElementById('tab-register-btn').addEventListener('click', () => switchAuthTab('register'));
 
-            // Síla hesla při registraci
             document.getElementById('reg-password').addEventListener('input', (e) => {
                 updatePasswordStrength(e.target.value);
             });
 
-            // Přihlášení (Email + Heslo)
+            // Přihlášení
             document.getElementById('login-form').addEventListener('submit', async (e) => {
                 e.preventDefault();
                 hideAuthError();
@@ -2436,7 +3335,7 @@
                 }
             });
 
-            // Registrace (Email + Heslo + Přezdívka + Avatar)
+            // Registrace
             document.getElementById('register-form').addEventListener('submit', async (e) => {
                 e.preventDefault();
                 hideAuthError();
@@ -2458,7 +3357,7 @@
                     return;
                 }
                 if (!hasValidFirebase || !auth) {
-                    showAuthError("Firebase není ještě nakonfigurována. Pro registraci na vlastním webu vlož své Firebase klíče, nebo si hry vyzkoušej v Demo náhledu.", true);
+                    showAuthError("Firebase není ještě nakonfigurována. Vyzkoušej Demo náhled.", true);
                     return;
                 }
 
@@ -2474,6 +3373,8 @@
                         lastDailyClaim: getTodayStr(),
                         wins: 0,
                         gamesPlayed: 0,
+                        banned: false,
+                        banReason: '',
                         createdAt: Date.now()
                     });
                     showToast(`Vítej, ${nickname}! Dostal jsi 10 startovních kreditů.`, "gold");
@@ -2506,26 +3407,16 @@
                 }
             });
 
-            // Tlačítka pro Demo režim
+            // Demo režim
             document.getElementById('demo-mode-btn').addEventListener('click', enterDemoMode);
             document.getElementById('quick-demo-btn').addEventListener('click', enterDemoMode);
 
             // Denní odměna
             document.getElementById('daily-reward-btn').addEventListener('click', claimDailyReward);
 
-            // Odhlášení
-            document.getElementById('logout-btn').addEventListener('click', async () => {
-                if (currentRoomId) await leaveRoom();
-                if (!isLocalDemo && auth) {
-                    try {
-                        await signOut(auth);
-                    } catch (err) {
-                        console.error("Chyba odhlášení:", err);
-                    }
-                }
-                showAuthScreen();
-                showToast("Byl jsi bezpečně odhlášen.", "info");
-            });
+            // Odhlášení (hlavička + ban obrazovka)
+            document.getElementById('logout-btn').addEventListener('click', () => performLogout());
+            document.getElementById('banned-logout-btn').addEventListener('click', () => performLogout());
 
             // Navigace ze stolu do lobby
             document.getElementById('leave-room-btn').addEventListener('click', leaveRoom);
@@ -2557,16 +3448,27 @@
                 }
             });
 
-            // Modal úpravy profilu
+            // Modal profilu
             const profileModal = document.getElementById('profile-modal');
             const closeProfile = () => profileModal.classList.add('hidden');
 
             document.getElementById('open-profile-btn').addEventListener('click', () => {
-                if (!userProfile) return;
+                if (!userProfile || !currentUser) return;
                 document.getElementById('profile-nickname-input').value = userProfile.nickname || '';
+                document.getElementById('profile-uid-text').textContent = currentUser.uid;
                 profileSelectedAvatar = userProfile.avatar || '😎';
                 renderAvatarPicker('profile-avatar-picker', profileSelectedAvatar, (av) => { profileSelectedAvatar = av; });
                 profileModal.classList.remove('hidden');
+            });
+
+            document.getElementById('copy-my-uid-btn').addEventListener('click', async () => {
+                if (!currentUser) return;
+                try {
+                    await navigator.clipboard.writeText(currentUser.uid);
+                    showToast("Tvoje UID bylo zkopírováno do schránky.", "success");
+                } catch {
+                    showToast(`Tvoje UID: ${currentUser.uid}`, "info");
+                }
             });
 
             document.getElementById('close-profile-modal').addEventListener('click', closeProfile);
@@ -2590,6 +3492,30 @@
                 } catch (err) {
                     console.error("Chyba uložení profilu:", err);
                     showToast("Nepodařilo se uložit profil.", "error");
+                }
+            });
+
+            // Admin panel ovládání
+            document.getElementById('open-admin-btn').addEventListener('click', openAdminModal);
+            document.getElementById('close-admin-modal').addEventListener('click', closeAdminModal);
+            document.getElementById('admin-tab-users-btn').addEventListener('click', () => switchAdminTab('users'));
+            document.getElementById('admin-tab-tables-btn').addEventListener('click', () => switchAdminTab('tables'));
+            document.getElementById('admin-user-search').addEventListener('input', () => renderAdminPanel());
+            document.getElementById('admin-user-filter').addEventListener('change', () => renderAdminPanel());
+
+            // Admin akční potvrzovací modal
+            document.getElementById('close-admin-action-modal').addEventListener('click', closeAdminActionModal);
+            document.getElementById('cancel-admin-action-btn').addEventListener('click', closeAdminActionModal);
+            document.getElementById('confirm-admin-action-btn').addEventListener('click', async () => {
+                if (!pendingAdminConfirmHandler) return;
+                const inputVal = document.getElementById('admin-action-input').value;
+                const cbChecked = document.getElementById('admin-action-checkbox').checked;
+                try {
+                    const shouldClose = await pendingAdminConfirmHandler(inputVal, cbChecked);
+                    if (shouldClose !== false) closeAdminActionModal();
+                } catch (err) {
+                    console.error("Chyba admin akce:", err);
+                    showToast("Akci se nepodařilo provést (zkontroluj Firestore pravidla).", "error");
                 }
             });
         }
