@@ -294,7 +294,7 @@ export function renderAdminTablesList() {
                                 ${statusLabel}
                             </div>
                             <p class="text-xs text-slate-400 mt-0.5">
-                                Sázka: <strong class="text-amber-300">${room.bet ?? cfg.defaultBet} 🪙</strong>
+                                Sázka: <strong class="text-amber-300">${cfg.gameType === 'kostky' ? '2–20 (vlastní)' : (room.bet ?? cfg.defaultBet)} 🪙</strong>
                                 ${isSlot
                                     ? ` • Aktuální výhra: <strong class="text-amber-300">${room.slotState?.pendingWin || 0} 🪙</strong>`
                                     : ` • Bank: <strong class="text-amber-300">${room.pot || 0} 🪙</strong>`}
