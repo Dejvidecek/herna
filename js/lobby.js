@@ -133,7 +133,7 @@ export function renderFixedTables() {
                 ? `<span class="px-2.5 py-0.5 text-[11px] font-bold uppercase rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40">Hraje: ${escapeHtml(activeLiveName)}</span>`
                 : `<span class="px-2.5 py-0.5 text-[11px] font-bold uppercase rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">Volný automat</span>`;
 
-            let btnText = '🎰 Hrát na automatu';
+            let btnText = '🎰 Vstoupit k automatu';
             let btnClass = 'bg-gradient-to-r from-emerald-600 to-emerald-500 hover:from-emerald-500 hover:to-emerald-400 text-white shadow-lg shadow-emerald-950/50';
             if (isMePlaying) {
                 btnText = '🎰 Pokračovat ve hře';
