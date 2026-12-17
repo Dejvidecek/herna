@@ -1,210 +1,1792 @@
-import { readUser, writeRoomUpdate, writeUserUpdate } from '../firebase.js';
-import { state } from '../state.js';
+import { db, runTransaction, roomDoc, userDoc, readUser, writeUserUpdate } from '../firebase.js';
+import { state, FARKLE_TARGET } from '../state.js';
 import { escapeHtml, renderDiceSVG, showToast } from '../utils.js';
 import { renderHostPreGameControls } from '../room.js';
 
+const MAX_TIEBREAK_ROUNDS = 5;
+
+// Lokální stav výběru kostek a sledování animací (rychlé klikání bez zbytečných zápisů do Firestore)
+let localSelectionKey = '';
+let localSelectedIds = new Set();
+let lastAnimatedRollKey = '';
+let lastAnimatedTiebreakKey = '';
+let lastRenderCtx = null;
+
+function getPlayerNick(players, uid) {
+    return state.allUsersMap[uid]?.nickname || players.find(p => p.uid === uid)?.nickname || 'Hráč';
+}
+
+function getPlayerAvatar(players, uid) {
+    return state.allUsersMap[uid]?.avatar || players.find(p => p.uid === uid)?.avatar || '😎';
+}
+
+function syncLocalSelectionContext(room) {
+    const gs = room.gameState || {};
+    const key = `${room.id || 'table_kostky'}_${gs.roundNumber || 1}_${gs.activePlayerUid || ''}_${gs.rollNumber || 0}_${gs.phase || ''}`;
+    if (key !== localSelectionKey) {
+        localSelectionKey = key;
+        localSelectedIds = new Set();
+    }
+    const validIds = new Set((gs.dice || []).map(d => d.id));
+    for (const id of [...localSelectedIds]) {
+        if (!validIds.has(id)) localSelectedIds.delete(id);
+    }
+}
+
+// ---------- Bodovací engine Farkle ----------
+
+function formatBreakdown(parts) {
+    return parts.filter(Boolean).join(' + ');
+}
+
+/**
+ * Vyhodnotí přesně zadanou množinu hodnot kostek.
+ * Vrací { valid, score, label } — valid je true jen tehdy, když KAŽDÁ vybraná kostka boduje.
+ * Pravidla:
+ * - 1 = 100, 5 = 50
+ * - 3 stejné: 1,1,1 = 1000; 2–6 = hodnota × 100
+ * - 4/5/6 stejných: za každou kostku navíc se hodnota zdvojnásobí (např. 5×2 = 800, 6×1 = 8000)
+ * - Postupka 1–5 = 500, 2–6 = 750, 1–6 = 1500
+ * - Bez pravidla tří dvojic.
+ */
+export function evaluateFarkleSelection(values) {
+    if (!Array.isArray(values) || values.length === 0) {
+        return { valid: false, score: 0, label: '' };
+    }
+
+    const baseCounts = [0, 0, 0, 0, 0, 0, 0];
+    for (const v of values) {
+        if (v < 1 || v > 6) return { valid: false, score: 0, label: '' };
+        baseCounts[v]++;
+    }
+
+    const options = [
+        { name: 'Postupka 1–6', faces: [1, 2, 3, 4, 5, 6], pts: 1500 },
+        { name: 'Postupka 2–6', faces: [2, 3, 4, 5, 6], pts: 750 },
+        { name: 'Postupka 1–5', faces: [1, 2, 3, 4, 5], pts: 500 },
+        { name: '', faces: [], pts: 0 }
+    ];
+
+    let best = null;
+
+    for (const opt of options) {
+        const rem = [...baseCounts];
+        let canUse = true;
+        for (const f of opt.faces) {
+            if (rem[f] < 1) { canUse = false; break; }
+            rem[f]--;
+        }
+        if (!canUse) continue;
+
+        let total = opt.pts;
+        const parts = opt.name ? [opt.name] : [];
+        let valid = true;
+
+        for (let f = 1; f <= 6; f++) {
+            const c = rem[f];
+            if (c === 0) continue;
+
+            if (c >= 3) {
+                const tripleBase = f === 1 ? 1000 : f * 100;
+                const pts = tripleBase * Math.pow(2, c - 3);
+                total += pts;
+                parts.push(`${c}×${f}`);
+            } else if (f === 1) {
+                total += c * 100;
+                parts.push(`${c}×1`);
+            } else if (f === 5) {
+                total += c * 50;
+                parts.push(`${c}×5`);
+            } else {
+                valid = false;
+                break;
+            }
+        }
+
+        if (valid && total > 0 && (!best || total > best.score)) {
+            best = { valid: true, score: total, label: formatBreakdown(parts) };
+        }
+    }
+
+    return best || { valid: false, score: 0, label: 'Obsahuje nebodující kostku' };
+}
+
+/**
+ * Vrátí nejlepší bodovanou podmnožinu kostek (používá se pro rozhoz i tlačítko „Vybrat vše bodované“).
+ */
+export function findBestScoringSubset(dice) {
+    if (!Array.isArray(dice) || dice.length === 0) {
+        return { ids: [], score: 0, label: 'Nic (0 b.)' };
+    }
+
+    const byFace = { 1: [], 2: [], 3: [], 4: [], 5: [], 6: [] };
+    dice.forEach(d => {
+        if (byFace[d.value]) byFace[d.value].push(d.id);
+    });
+
+    const options = [
+        { name: 'Postupka 1–6', faces: [1, 2, 3, 4, 5, 6], pts: 1500 },
+        { name: 'Postupka 2–6', faces: [2, 3, 4, 5, 6], pts: 750 },
+        { name: 'Postupka 1–5', faces: [1, 2, 3, 4, 5], pts: 500 },
+        { name: '', faces: [], pts: 0 }
+    ];
+
+    let best = { ids: [], score: 0, label: 'Nic (0 b.)' };
+
+    for (const opt of options) {
+        const usedIds = [];
+        const rem = {
+            1: [...byFace[1]],
+            2: [...byFace[2]],
+            3: [...byFace[3]],
+            4: [...byFace[4]],
+            5: [...byFace[5]],
+            6: [...byFace[6]]
+        };
+
+        let canUse = true;
+        for (const f of opt.faces) {
+            if (rem[f].length < 1) { canUse = false; break; }
+            usedIds.push(rem[f].shift());
+        }
+        if (!canUse) continue;
+
+        let total = opt.pts;
+        const parts = opt.name ? [opt.name] : [];
+
+        for (let f = 1; f <= 6; f++) {
+            const c = rem[f].length;
+            if (c === 0) continue;
+
+            if (c >= 3) {
+                const tripleBase = f === 1 ? 1000 : f * 100;
+                total += tripleBase * Math.pow(2, c - 3);
+                usedIds.push(...rem[f]);
+                parts.push(`${c}×${f}`);
+            } else if (f === 1) {
+                total += c * 100;
+                usedIds.push(...rem[f]);
+                parts.push(`${c}×1`);
+            } else if (f === 5) {
+                total += c * 50;
+                usedIds.push(...rem[f]);
+                parts.push(`${c}×5`);
+            }
+        }
+
+        if (total > best.score || (total === best.score && total > 0 && usedIds.length > best.ids.length)) {
+            best = {
+                ids: usedIds,
+                score: total,
+                label: total > 0 ? formatBreakdown(parts) : 'Nic (0 b.)'
+            };
+        }
+    }
+
+    return best;
+}
+
+/**
+ * Které kostky na stole mohou být součástí alespoň jedné bodované kombinace.
+ */
+function getScorableDieIds(dice) {
+    const counts = [0, 0, 0, 0, 0, 0, 0];
+    dice.forEach(d => { counts[d.value]++; });
+
+    const has1to5 = [1, 2, 3, 4, 5].every(f => counts[f] >= 1);
+    const has2to6 = [2, 3, 4, 5, 6].every(f => counts[f] >= 1);
+    const scorable = new Set();
+
+    dice.forEach(d => {
+        const v = d.value;
+        if (
+            v === 1 ||
+            v === 5 ||
+            counts[v] >= 3 ||
+            (has1to5 && v >= 1 && v <= 5) ||
+            (has2to6 && v >= 2 && v <= 6)
+        ) {
+            scorable.add(d.id);
+        }
+    });
+
+    return scorable;
+}
+
+function hasAnyScoringRoll(dice) {
+    return getScorableDieIds(dice).size > 0;
+}
+
+// Náhodně rozhází kostky po stole bez vzájemného překrývání
+function generateScatteredDice(count, rollNumber) {
+    const placed = [];
+    const dice = [];
+
+    const fallbackSlots = [
+        { x: 22, y: 31 }, { x: 50, y: 29 }, { x: 78, y: 32 },
+        { x: 25, y: 70 }, { x: 52, y: 71 }, { x: 77, y: 69 }
+    ];
+
+    for (let i = 0; i < count; i++) {
+        let x = 50;
+        let y = 50;
+        let found = false;
+
+        for (let attempt = 0; attempt < 70; attempt++) {
+            const cx = 14 + Math.random() * 72; // % šířky
+            const cy = 20 + Math.random() * 60; // % výšky
+            const tooClose = placed.some(p => {
+                const dx = (cx - p.x) * 3.0;
+                const dy = (cy - p.y) * 2.45;
+                return Math.hypot(dx, dy) < 58;
+            });
+            if (!tooClose) {
+                x = cx;
+                y = cy;
+                found = true;
+                break;
+            }
+        }
+
+        if (!found) {
+            const slot = fallbackSlots[i % fallbackSlots.length];
+            x = slot.x + (Math.random() - 0.5) * 6;
+            y = slot.y + (Math.random() - 0.5) * 6;
+        }
+
+        placed.push({ x, y });
+        dice.push({
+            id: `d_${rollNumber}_${i}_${Math.random().toString(36).slice(2, 6)}`,
+            value: Math.floor(Math.random() * 6) + 1,
+            x: Math.round(x * 10) / 10,
+            y: Math.round(y * 10) / 10,
+            rot: Math.round((Math.random() - 0.5) * 54)
+        });
+    }
+
+    return dice;
+}
+
+// ---------- Výpočet pořadí, rozhozu a bočních banků ----------
+
+function compareNumberArraysDesc(arrA, arrB) {
+    const a = Array.isArray(arrA) ? arrA : [];
+    const b = Array.isArray(arrB) ? arrB : [];
+    const len = Math.max(a.length, b.length);
+    for (let i = 0; i < len; i++) {
+        const va = a[i] ?? -1;
+        const vb = b[i] ?? -1;
+        if (va !== vb) return vb - va;
+    }
+    return 0;
+}
+
+function getPlayerScoreRanks(players, scores) {
+    const sorted = [...players]
+        .map(p => ({ uid: p.uid, score: scores[p.uid] || 0 }))
+        .sort((a, b) => b.score - a.score);
+    const ranks = {};
+    let pos = 1;
+    for (let i = 0; i < sorted.length;) {
+        let j = i + 1;
+        while (j < sorted.length && sorted[j].score === sorted[i].score) j++;
+        for (let k = i; k < j; k++) ranks[sorted[k].uid] = pos;
+        pos += (j - i);
+        i = j;
+    }
+    return { sorted, ranks };
+}
+
+function findTiedGroups(uids, scoresSeqMap) {
+    const sorted = [...uids].sort((a, b) => compareNumberArraysDesc(scoresSeqMap[a], scoresSeqMap[b]));
+    const groups = [];
+    for (let i = 0; i < sorted.length;) {
+        let j = i + 1;
+        while (j < sorted.length && compareNumberArraysDesc(scoresSeqMap[sorted[i]], scoresSeqMap[sorted[j]]) === 0) {
+            j++;
+        }
+        if (j - i > 1) groups.push(sorted.slice(i, j));
+        i = j;
+    }
+    return groups;
+}
+
+function buildFinalRankingAndPots(players, gs, useSumTiebreak = false) {
+    const target = gs.targetScore || FARKLE_TARGET;
+    const scores = gs.scores || {};
+    const bets = gs.bets || {};
+    const seqMap = gs.tiebreakScoresSeq || {};
+    const sumMap = gs.tiebreakSumSeq || {};
+    const hadTiebreak = Array.isArray(gs.tiebreakHistory) && gs.tiebreakHistory.length > 0;
+
+    const reached = players.filter(p => (scores[p.uid] || 0) >= target);
+    const below = players.filter(p => (scores[p.uid] || 0) < target);
+
+    const compareReached = (a, b) => {
+        if (hadTiebreak) {
+            const cmpPts = compareNumberArraysDesc(seqMap[a.uid], seqMap[b.uid]);
+            if (cmpPts !== 0) return cmpPts;
+            if (useSumTiebreak) {
+                const cmpSum = compareNumberArraysDesc(sumMap[a.uid], sumMap[b.uid]);
+                if (cmpSum !== 0) return cmpSum;
+            }
+            return 0;
+        }
+        return (scores[b.uid] || 0) - (scores[a.uid] || 0);
+    };
+
+    const sortedReached = [...reached].sort(compareReached);
+    const sortedBelow = [...below].sort((a, b) => (scores[b.uid] || 0) - (scores[a.uid] || 0));
+
+    const ranking = [];
+    let pos = 1;
+
+    for (let i = 0; i < sortedReached.length;) {
+        let j = i + 1;
+        while (j < sortedReached.length && compareReached(sortedReached[i], sortedReached[j]) === 0) j++;
+        for (let k = i; k < j; k++) {
+            const p = sortedReached[k];
+            const tbArr = seqMap[p.uid] || [];
+            ranking.push({
+                uid: p.uid,
+                nickname: getPlayerNick(players, p.uid),
+                avatar: getPlayerAvatar(players, p.uid),
+                score: scores[p.uid] || 0,
+                tiebreakScore: tbArr.length > 0 ? tbArr[tbArr.length - 1] : null,
+                tiebreakSeq: [...tbArr],
+                reachedTarget: true,
+                rank: pos,
+                bet: bets[p.uid] || 0,
+                won: 0
+            });
+        }
+        pos += (j - i);
+        i = j;
+    }
+
+    for (let i = 0; i < sortedBelow.length;) {
+        let j = i + 1;
+        while (j < sortedBelow.length && (scores[sortedBelow[j].uid] || 0) === (scores[sortedBelow[i].uid] || 0)) j++;
+        for (let k = i; k < j; k++) {
+            const p = sortedBelow[k];
+            ranking.push({
+                uid: p.uid,
+                nickname: getPlayerNick(players, p.uid),
+                avatar: getPlayerAvatar(players, p.uid),
+                score: scores[p.uid] || 0,
+                tiebreakScore: null,
+                tiebreakSeq: [],
+                reachedTarget: false,
+                rank: pos,
+                bet: bets[p.uid] || 0,
+                won: 0
+            });
+        }
+        pos += (j - i);
+        i = j;
+    }
+
+    // Rozdělení hlavního a bočních banků podle výsledného pořadí
+    const rankByUid = Object.fromEntries(ranking.map(r => [r.uid, r]));
+    const activeUidSet = new Set(players.map(p => p.uid));
+    const potResults = [];
+    const winningsByUid = {};
+    players.forEach(p => { winningsByUid[p.uid] = 0; });
+
+    for (const potObj of (gs.pots || [])) {
+        let eligible = (potObj.eligibleUids || []).filter(uid => activeUidSet.has(uid));
+        if (eligible.length === 0) {
+            eligible = players.map(p => p.uid);
+        }
+
+        const bestRank = Math.min(...eligible.map(uid => rankByUid[uid].rank));
+        const potWinners = eligible.filter(uid => rankByUid[uid].rank === bestRank);
+        const amount = potObj.amount || 0;
+        const baseShare = Math.floor(amount / potWinners.length);
+        const remainder = amount % potWinners.length;
+
+        const shares = potWinners.map((uid, idx) => {
+            const share = baseShare + (idx < remainder ? 1 : 0);
+            winningsByUid[uid] = (winningsByUid[uid] || 0) + share;
+            return { uid, amount: share };
+        });
+
+        potResults.push({
+            label: potObj.label,
+            amount,
+            eligibleUids: eligible,
+            winnerUids: potWinners,
+            shares
+        });
+    }
+
+    ranking.forEach(r => { r.won = winningsByUid[r.uid] || 0; });
+    const winnerUids = ranking.filter(r => r.rank === 1).map(r => r.uid);
+
+    const potText = potResults.map(pr => {
+        const wNames = pr.winnerUids.map(u => getPlayerNick(players, u)).join(' & ');
+        return `${pr.label} (${pr.amount} 🪙) → ${wNames}`;
+    }).join(' | ');
+
+    const topNames = winnerUids.map(u => getPlayerNick(players, u)).join(' & ');
+    const summaryText = winnerUids.length > 1
+        ? `🏆 Remíza na 1. místě: ${topNames}!`
+        : `🏆 Vítěz: ${topNames}!`;
+
+    return {
+        finalRanking: ranking,
+        potResults,
+        winnerUids,
+        winningsByUid,
+        summaryText,
+        potText
+    };
+}
+
+function createCleanTurnFields(nextUid) {
+    return {
+        phase: 'roll',
+        activePlayerUid: nextUid,
+        turnTempScore: 0,
+        dice: [],
+        keptDice: [],
+        selectedDiceIds: [],
+        rollNumber: 0,
+        isBust: false,
+        bustMessage: '',
+        hotDiceBanner: false
+    };
+}
+
+function pickNextUnplayedUid(players, currentUid, playedSet) {
+    const curIdx = players.findIndex(p => p.uid === currentUid);
+    if (curIdx === -1) {
+        return players.find(p => !playedSet.has(p.uid))?.uid || players[0]?.uid || null;
+    }
+    for (let step = 1; step <= players.length; step++) {
+        const cand = players[(curIdx + step) % players.length];
+        if (!playedSet.has(cand.uid)) return cand.uid;
+    }
+    return null;
+}
+
+// Vypočítá přechod po ukončení tahu hráče (zápis nebo bust)
+function computePostTurnTransition(players, gs, finishedUid, updatedScores, lastTurnSummary, chat) {
+    const target = gs.targetScore || FARKLE_TARGET;
+    const playedThisRound = [...new Set([...(gs.playedThisRound || []), finishedUid])];
+    const playedSet = new Set(playedThisRound);
+
+    let finalRoundActive = Boolean(gs.finalRoundActive);
+    let finalStarterUid = gs.finalStarterUid || null;
+
+    if ((updatedScores[finishedUid] || 0) >= target && !finalRoundActive) {
+        finalRoundActive = true;
+        finalStarterUid = finishedUid;
+        chat.push({
+            sender: 'Systém',
+            text: `🔥 ${getPlayerNick(players, finishedUid)} dosáhl ${updatedScores[finishedUid]} bodů! Ostatní dohrávají poslední kolo.`,
+            time: Date.now(),
+            system: true
+        });
+    }
+
+    const nextUnplayedUid = pickNextUnplayedUid(players, finishedUid, playedSet);
+
+    if (nextUnplayedUid) {
+        return {
+            action: 'continue',
+            nextGameState: {
+                ...gs,
+                ...createCleanTurnFields(nextUnplayedUid),
+                scores: updatedScores,
+                playedThisRound,
+                finalRoundActive,
+                finalStarterUid,
+                lastTurnSummary
+            },
+            chat
+        };
+    }
+
+    // Celé kolečko je dokončeno
+    if (finalRoundActive) {
+        const reached = players.filter(p => (updatedScores[p.uid] || 0) >= target);
+        if (reached.length >= 2) {
+            const reachedUids = reached.map(p => p.uid);
+            chat.push({
+                sender: 'Systém',
+                text: `⚔️ ${reached.length} hráči překonali ${target} bodů (${reached.map(p => getPlayerNick(players, p.uid)).join(', ')})! Začíná rozhoz jedním hodem.`,
+                time: Date.now(),
+                system: true
+            });
+            return {
+                action: 'tiebreak',
+                nextGameState: {
+                    ...gs,
+                    ...createCleanTurnFields(reachedUids[0]),
+                    phase: 'tiebreak',
+                    scores: updatedScores,
+                    playedThisRound,
+                    finalRoundActive: true,
+                    finalStarterUid,
+                    lastTurnSummary,
+                    tiebreakParticipants: reachedUids,
+                    tiebreakReachedUids: reachedUids,
+                    tiebreakGroupsPending: [],
+                    tiebreakLevel: 1,
+                    tiebreakRolls: {},
+                    tiebreakScoresSeq: {},
+                    tiebreakSumSeq: {},
+                    tiebreakHistory: []
+                },
+                chat
+            };
+        }
+
+        return {
+            action: 'finalize',
+            nextGameState: {
+                ...gs,
+                scores: updatedScores,
+                playedThisRound,
+                finalRoundActive: true,
+                finalStarterUid,
+                lastTurnSummary
+            },
+            chat
+        };
+    }
+
+    // Začíná další normální kolečko
+    const nextRound = (gs.roundNumber || 1) + 1;
+    return {
+        action: 'continue',
+        nextGameState: {
+            ...gs,
+            ...createCleanTurnFields(players[0].uid),
+            roundNumber: nextRound,
+            scores: updatedScores,
+            playedThisRound: [],
+            finalRoundActive: false,
+            finalStarterUid: null,
+            lastTurnSummary
+        },
+        chat
+    };
+}
+
+// ---------- Vykreslení herního stolu Farkle ----------
+
+function renderSidePotsStrip(pots, players) {
+    if (!Array.isArray(pots) || pots.length === 0) return '';
+    return `
+        <div class="flex flex-wrap items-center justify-center gap-1.5 max-w-2xl w-full">
+            ${pots.map(pt => {
+                const names = (pt.eligibleUids || []).map(uid => escapeHtml(getPlayerNick(players, uid))).join(', ');
+                return `
+                    <div class="px-2.5 py-1 rounded-xl bg-black/40 border border-amber-500/30 text-[11px] text-amber-200 flex items-center gap-1.5">
+                        <span class="font-bold text-amber-300">${escapeHtml(pt.label)}:</span>
+                        <span class="font-black">${pt.amount} 🪙</span>
+                        <span class="text-slate-300">(${names})</span>
+                    </div>
+                `;
+            }).join('')}
+        </div>
+    `;
+}
+
+function renderOnTableStandings(room, gs) {
+    const players = room.players || [];
+    const scores = gs.scores || {};
+    const bets = gs.bets || {};
+    const target = gs.targetScore || FARKLE_TARGET;
+    const playedSet = new Set(gs.playedThisRound || []);
+    const { ranks } = getPlayerScoreRanks(players, scores);
+    const ordered = [...players].sort((a, b) => (scores[b.uid] || 0) - (scores[a.uid] || 0));
+
+    const currentSelPts = (() => {
+        if (gs.phase !== 'select' || gs.isBust || !state.currentUser || gs.activePlayerUid !== state.currentUser.uid) return 0;
+        const vals = (gs.dice || []).filter(d => localSelectedIds.has(d.id)).map(d => d.value);
+        const ev = evaluateFarkleSelection(vals);
+        return ev.valid ? ev.score : 0;
+    })();
+
+    return `
+        <div class="w-full max-w-3xl">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5 px-1">
+                <span class="text-[11px] font-bold uppercase tracking-wider text-emerald-200/80">
+                    Kolo ${gs.roundNumber || 1} • Cíl: ${target} b.
+                </span>
+                ${gs.finalRoundActive ? `
+                    <span class="px-2 py-0.5 rounded-full bg-amber-500/25 border border-amber-400/60 text-amber-200 text-[10px] font-extrabold uppercase tracking-wider">
+                        🔥 Poslední kolo — dohrává se kolečko
+                    </span>
+                ` : ''}
+            </div>
+
+            <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                ${ordered.map(p => {
+                    const pScore = scores[p.uid] || 0;
+                    const isActive = gs.activePlayerUid === p.uid;
+                    const hasPlayed = playedSet.has(p.uid);
+                    const reached = pScore >= target;
+                    const liveBonus = isActive && gs.phase !== 'tiebreak'
+                        ? (gs.turnTempScore || 0) + (gs.activePlayerUid === state.currentUser?.uid ? currentSelPts : 0)
+                        : 0;
+
+                    let cardCls = 'bg-black/35 border-white/10';
+                    let badgeHtml = `<span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800/90 text-slate-300 font-semibold">⏳ Čeká</span>`;
+
+                    if (gs.phase === 'tiebreak') {
+                        const inTb = (gs.tiebreakParticipants || []).includes(p.uid);
+                        const tbRoll = gs.tiebreakRolls?.[p.uid];
+                        if (isActive) {
+                            cardCls = 'bg-amber-950/60 border-amber-400 shadow-lg';
+                            badgeHtml = `<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500 text-slate-950 font-extrabold">⚔️ Hází rozhoz</span>`;
+                        } else if (tbRoll) {
+                            cardCls = 'bg-emerald-950/50 border-emerald-500/60';
+                            badgeHtml = `<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-600/80 text-white font-bold">✓ ${tbRoll.score} b.</span>`;
+                        } else if (inTb) {
+                            cardCls = 'bg-violet-950/50 border-violet-400/50';
+                            badgeHtml = `<span class="text-[10px] px-1.5 py-0.5 rounded bg-violet-700/70 text-violet-100 font-semibold">⚔️ Rozhoz</span>`;
+                        } else {
+                            cardCls = 'bg-black/25 border-white/5 opacity-75';
+                            badgeHtml = `<span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-900 text-slate-400 font-semibold">Mimo rozhoz</span>`;
+                        }
+                    } else if (isActive) {
+                        cardCls = 'bg-amber-950/55 border-amber-400 shadow-lg';
+                        badgeHtml = `<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500 text-slate-950 font-extrabold">🎲 Hází</span>`;
+                    } else if (hasPlayed) {
+                        cardCls = 'bg-emerald-950/45 border-emerald-500/50';
+                        badgeHtml = `<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-600/80 text-white font-bold">✓ Odehrál</span>`;
+                    }
+
+                    return `
+                        <div class="rounded-xl border px-2.5 py-2 transition ${cardCls} ${reached ? 'ring-1 ring-amber-300/60' : ''}">
+                            <div class="flex items-center justify-between gap-1">
+                                <span class="text-xs font-extrabold text-white truncate">
+                                    <span class="text-amber-300/90 mr-0.5">#${ranks[p.uid]}</span>
+                                    ${getPlayerAvatar(players, p.uid)} ${escapeHtml(getPlayerNick(players, p.uid))}
+                                </span>
+                                <span class="text-[10px] text-amber-300/85 font-bold shrink-0">${bets[p.uid] || 0} 🪙</span>
+                            </div>
+                            <div class="flex items-baseline justify-between gap-1 mt-1">
+                                <div class="flex items-baseline gap-1 min-w-0">
+                                    <span class="text-base sm:text-lg font-black ${reached ? 'text-amber-300' : 'text-white'} leading-none">${pScore}</span>
+                                    ${liveBonus > 0 ? `<span class="text-[11px] font-bold text-emerald-300 leading-none">+${liveBonus}</span>` : ''}
+                                </div>
+                                ${badgeHtml}
+                            </div>
+                            ${liveBonus > 0 ? `<p class="text-[10px] text-emerald-200/75 mt-0.5 leading-none">Po zápisu: <strong>${pScore + liveBonus}</strong></p>` : ''}
+                        </div>
+                    `;
+                }).join('')}
+            </div>
+        </div>
+    `;
+}
+
 export function renderKostkyTable(room, isPlayer, isHost) {
+    lastRenderCtx = { room, isPlayer, isHost };
     const statusText = document.getElementById('table-status-text');
     const center = document.getElementById('table-center-content');
     const actions = document.getElementById('table-actions-area');
     const gs = room.gameState || {};
     const players = room.players || [];
 
+    // --- FÁZE ČEKÁNÍ ---
     if (room.status === 'waiting') {
         statusText.textContent = players.length < 2
-            ? 'Čekání na alespoň 2 hráče ke stolu...'
-            : 'Všichni připraveni! Správce stolu může spustit Souboj kostek.';
+            ? 'Čekání na alespoň 2 hráče ke stolu Farkle...'
+            : 'Zvolte si každý svou sázku (2–20 🪙) a správce může spustit hru!';
         center.innerHTML = `
-            <div class="text-center space-y-3 max-w-md">
-                <div class="flex items-center justify-center gap-3">
-                    ${renderDiceSVG(4)} ${renderDiceSVG(6)} ${renderDiceSVG(5)}
+            <div class="text-center space-y-4 max-w-xl">
+                <div class="flex items-center justify-center gap-2 flex-wrap">
+                    ${[1, 2, 3, 4, 5, 6].map(d => renderDiceSVG(d, false, 'w-11 h-11 sm:w-12 sm:h-12')).join('')}
                 </div>
-                <p class="text-sm text-emerald-100/90">
-                    Každý hráč hodí <strong>3 kostkami</strong>. Kdo nahází nejvyšší součet, bere celý bank! Při remíze se bank dělí.
-                </p>
+                <div class="bg-black/35 border border-white/10 rounded-2xl p-4 text-left text-xs text-emerald-100/90 space-y-2">
+                    <p class="font-extrabold text-amber-300 text-sm text-center">Pravidla hry Farkle (cíl ${FARKLE_TARGET} bodů)</p>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1">
+                        <span>• Jednotlivá <strong>1</strong> = <strong>100</strong> b.</span>
+                        <span>• Jednotlivá <strong>5</strong> = <strong>50</strong> b.</span>
+                        <span>• Trojice <strong>1,1,1</strong> = <strong>1000</strong> b.</span>
+                        <span>• Trojice <strong>2–6</strong> = <strong>hodnota × 100</strong></span>
+                        <span>• <strong>4 / 5 / 6 stejných</strong> = ×2 za každou navíc</span>
+                        <span>• <strong>Postupky:</strong> 1–5 (500), 2–6 (750), 1–6 (1500)</span>
+                    </div>
+                    <p class="text-emerald-200/75 text-center pt-1">
+                        Všech 6 použitých = <strong>horké kostky</strong> (hážeš znovu se 6). Při <strong>4000+</strong> se dohrává celé kolečko; pokud jich má víc, rozhoduje <strong>rozhoz</strong>. Každý sází za své (boční banky).
+                    </p>
+                </div>
             </div>
         `;
-        actions.innerHTML = renderHostPreGameControls(room, isHost, '🎲 Zahájit Souboj kostek');
+        actions.innerHTML = renderHostPreGameControls(room, isHost, '🎲 Zahájit Farkle');
         return;
     }
 
-    if (room.status === 'playing') {
-        const activePlayer = players.find(p => p.uid === gs.activePlayerUid);
-        const activeName = state.allUsersMap[gs.activePlayerUid]?.nickname || activePlayer?.nickname || 'Hráč';
-        const isMyTurn = isPlayer && gs.activePlayerUid === state.currentUser.uid;
-        statusText.textContent = isMyTurn
-            ? '🎯 Jsi na tahu! Hoď svými 3 kostkami.'
-            : `⏳ Na tahu je ${activeName}...`;
+    // --- FÁZE KONCE HRY ---
+    if (room.status === 'round_end') {
+        const ranking = gs.finalRanking || [];
+        const potResults = gs.potResults || [];
+        statusText.textContent = gs.summaryText || 'Hra skončila!';
 
-        const rolls = gs.rolls || {};
-        center.innerHTML = `
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full max-w-2xl">
-                ${players.map(p => {
-                    const r = rolls[p.uid];
-                    const pName = state.allUsersMap[p.uid]?.nickname || p.nickname;
-                    const pAvatar = state.allUsersMap[p.uid]?.avatar || p.avatar || '😎';
-                    const isActive = gs.activePlayerUid === p.uid;
-                    const isLast = gs.lastRollUid === p.uid;
+        const rankingHtml = ranking.map(r => {
+            const net = (r.won || 0) - (r.bet || 0);
+            const medal = r.rank === 1 ? '🥇' : r.rank === 2 ? '🥈' : r.rank === 3 ? '🥉' : `#${r.rank}`;
+            return `
+                <div class="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border ${r.rank === 1
+                    ? 'bg-amber-500/20 border-amber-400 shadow-lg'
+                    : r.reachedTarget
+                        ? 'bg-emerald-950/55 border-emerald-500/40'
+                        : 'bg-black/35 border-white/10'}">
+                    <div class="flex items-center gap-2 min-w-0">
+                        <span class="font-black text-base shrink-0 w-7 text-center">${medal}</span>
+                        <div class="min-w-0">
+                            <p class="text-sm font-extrabold text-white truncate">
+                                ${r.avatar || '😎'} ${escapeHtml(r.nickname)}
+                                ${r.reachedTarget ? '<span class="ml-1 text-[10px] px-1.5 py-0.5 rounded bg-amber-500/30 text-amber-200 font-bold">4000+</span>' : ''}
+                            </p>
+                            <p class="text-[11px] text-slate-300">
+                                Skóre: <strong>${r.score} b.</strong>
+                                ${r.tiebreakScore !== null && r.tiebreakScore !== undefined ? ` • Rozhoz: <strong class="text-amber-300">${r.tiebreakScore} b.</strong>` : ''}
+                                • Sázka: ${r.bet} 🪙
+                            </p>
+                        </div>
+                    </div>
+                    <div class="text-right shrink-0">
+                        <p class="text-sm font-black text-amber-300">+${r.won} 🪙</p>
+                        <p class="text-[11px] font-bold ${net > 0 ? 'text-emerald-300' : net < 0 ? 'text-rose-300' : 'text-slate-400'}">
+                            ${net > 0 ? `čistý +${net}` : net < 0 ? `${net}` : 'na nule'}
+                        </p>
+                    </div>
+                </div>
+            `;
+        }).join('');
+
+        const potResultsHtml = potResults.length > 0 ? `
+            <div class="w-full max-w-2xl bg-black/35 border border-white/10 rounded-2xl p-3 space-y-1.5">
+                <p class="text-[11px] uppercase tracking-wider font-bold text-amber-300 text-center">Vyplacení banků</p>
+                ${potResults.map(pr => {
+                    const shareText = (pr.shares || [])
+                        .map(s => `${escapeHtml(getPlayerNick(players, s.uid))} (+${s.amount} 🪙)`)
+                        .join(' & ');
+                    const eligNames = (pr.eligibleUids || []).map(u => escapeHtml(getPlayerNick(players, u))).join(', ');
                     return `
-                        <div class="rounded-2xl p-3.5 border backdrop-blur-sm transition ${isActive
-                            ? 'bg-amber-950/50 border-amber-400 shadow-lg'
-                            : 'bg-black/35 border-white/10'}">
-                            <div class="flex items-center justify-between gap-2 mb-2.5">
-                                <span class="font-bold text-sm text-white truncate">${pAvatar} ${escapeHtml(pName)}</span>
-                                ${r
-                                    ? `<span class="px-2.5 py-0.5 rounded-lg bg-amber-500/20 border border-amber-400/40 text-amber-300 font-black text-xs">Součet: ${r.sum}</span>`
-                                    : `<span class="text-xs text-slate-400">${isActive ? 'Hází...' : 'Čeká'}</span>`}
-                            </div>
-                            <div class="flex items-center justify-center gap-2 min-h-[56px]">
-                                ${r
-                                    ? r.dice.map(d => renderDiceSVG(d, isLast, 'w-12 h-12 sm:w-14 sm:h-14')).join('')
-                                    : `<span class="text-xs text-emerald-200/50 italic">Zatím nehodil</span>`}
-                            </div>
+                        <div class="flex flex-wrap items-center justify-between gap-2 text-xs bg-slate-950/60 rounded-xl px-3 py-1.5">
+                            <span class="text-slate-300"><strong class="text-amber-200">${escapeHtml(pr.label)}</strong> (${pr.amount} 🪙 — ${eligNames})</span>
+                            <span class="font-bold text-emerald-300">→ ${shareText}</span>
                         </div>
                     `;
                 }).join('')}
+            </div>
+        ` : '';
+
+        center.innerHTML = `
+            <div class="w-full max-w-2xl space-y-3">
+                ${gs.lastTurnSummary ? `<p class="text-center text-xs text-emerald-100/80">${escapeHtml(gs.lastTurnSummary)}</p>` : ''}
+                <div class="space-y-2">${rankingHtml}</div>
+                ${potResultsHtml}
+            </div>
+        `;
+        actions.innerHTML = renderHostPreGameControls(room, isHost, '🔄 Další hra Farkle');
+        return;
+    }
+
+    // --- FÁZE ROZHOZU (TIEBREAK) ---
+    if (gs.phase === 'tiebreak') {
+        const activeUid = gs.activePlayerUid;
+        const activeName = getPlayerNick(players, activeUid);
+        const isMyTurn = isPlayer && activeUid === state.currentUser.uid;
+        const tbPlayers = gs.tiebreakParticipants || [];
+        const tbRolls = gs.tiebreakRolls || {};
+        const tbKey = `tb_${gs.tiebreakLevel}_${Object.keys(tbRolls).sort().join('_')}`;
+        const shouldAnimTb = tbKey !== lastAnimatedTiebreakKey;
+        lastAnimatedTiebreakKey = tbKey;
+
+        statusText.textContent = isMyTurn
+            ? `⚔️ ROZHOZ (kolo ${gs.tiebreakLevel || 1})! Jsi na tahu — hoď 6 kostkami.`
+            : `⚔️ Rozhoz (kolo ${gs.tiebreakLevel || 1}) — čeká se na ${activeName}...`;
+
+        const rollsHtml = tbPlayers.map(uid => {
+            const r = tbRolls[uid];
+            const isActive = uid === activeUid;
+            const isJustRolled = shouldAnimTb && Boolean(r);
+            return `
+                <div class="rounded-2xl p-3 border transition ${isActive
+                    ? 'bg-amber-950/60 border-amber-400 shadow-lg'
+                    : r
+                        ? 'bg-black/40 border-emerald-500/40'
+                        : 'bg-black/30 border-white/10'}">
+                    <div class="flex items-center justify-between gap-2 mb-2">
+                        <span class="font-bold text-sm text-white truncate">${getPlayerAvatar(players, uid)} ${escapeHtml(getPlayerNick(players, uid))}</span>
+                        ${r
+                            ? `<span class="px-2 py-0.5 rounded-lg bg-amber-500/20 border border-amber-400/40 text-amber-300 font-black text-xs">${r.score} b.</span>`
+                            : `<span class="text-xs text-slate-400">${isActive ? 'Hází...' : 'Čeká'}</span>`}
+                    </div>
+                    <div class="flex items-center justify-center gap-1.5 flex-wrap min-h-[46px]">
+                        ${r
+                            ? r.dice.map(d => renderDiceSVG(d, isJustRolled, 'w-10 h-10 sm:w-11 sm:h-11')).join('')
+                            : `<span class="text-xs text-emerald-200/50 italic">Zatím nehodil rozhoz</span>`}
+                    </div>
+                    ${r ? `<p class="text-[11px] text-emerald-200/80 text-center mt-1.5">${escapeHtml(r.label)}</p>` : ''}
+                </div>
+            `;
+        }).join('');
+
+        center.innerHTML = `
+            <div class="w-full flex flex-col items-center gap-3">
+                ${renderOnTableStandings(room, gs)}
+                ${renderSidePotsStrip(gs.pots, players)}
+                <div class="w-full max-w-2xl bg-violet-950/40 border border-violet-400/40 rounded-2xl p-3.5 space-y-3">
+                    <p class="text-center text-xs text-violet-200 font-semibold">
+                        Rozhoz 1 hodem (6 kostek) — počítá se nejlepší možná Farkle kombinace. Nejvyšší vyhrává lepší místo!
+                    </p>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">${rollsHtml}</div>
+                </div>
             </div>
         `;
 
         if (isMyTurn) {
             actions.innerHTML = `
-                <button onclick="rollKostkyDice()"
+                <button onclick="rollFarkleTiebreak()"
                     class="px-7 py-3.5 rounded-2xl bg-gradient-to-r from-amber-500 to-yellow-400 hover:from-amber-400 hover:to-yellow-300 text-slate-950 font-black text-base shadow-2xl transition active:scale-95">
-                    🎲 Hodit 3 kostkami!
+                    🎲 Hodit rozhoz (6 kostek)
                 </button>
             `;
         } else {
-            actions.innerHTML = `<p class="text-xs text-emerald-100/75">${isPlayer ? 'Počkej na svůj tah...' : 'Sleduješ hru živě jako divák.'}</p>`;
+            actions.innerHTML = `<p class="text-xs text-emerald-100/75">${isPlayer ? 'Čeká se na hod soupeřů v rozhozu...' : 'Sleduješ rozhoz živě jako divák.'}</p>`;
         }
         return;
     }
 
-    // Konec kola (round_end)
-    const winnerSet = new Set(gs.winnerUids || []);
-    const rolls = gs.rolls || {};
-    statusText.textContent = gs.summaryText || 'Kolo skončilo!';
-    center.innerHTML = `
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full max-w-2xl">
-            ${players.map(p => {
-                const r = rolls[p.uid];
-                const pName = state.allUsersMap[p.uid]?.nickname || p.nickname;
-                const pAvatar = state.allUsersMap[p.uid]?.avatar || p.avatar || '😎';
-                const isWinner = winnerSet.has(p.uid);
-                return `
-                    <div class="rounded-2xl p-3.5 border backdrop-blur-sm ${isWinner
-                        ? 'bg-amber-500/20 border-amber-400 shadow-xl'
-                        : 'bg-black/35 border-white/10 opacity-80'}">
-                        <div class="flex items-center justify-between gap-2 mb-2">
-                            <span class="font-bold text-sm text-white truncate">${isWinner ? '🏆 ' : ''}${pAvatar} ${escapeHtml(pName)}</span>
-                            <span class="px-2.5 py-0.5 rounded-lg bg-slate-950/70 text-amber-300 font-black text-xs">
-                                ${r ? `Součet: ${r.sum}` : '—'}
-                            </span>
-                        </div>
-                        <div class="flex items-center justify-center gap-2">
-                            ${r ? r.dice.map(d => renderDiceSVG(d, false, 'w-12 h-12')).join('') : ''}
-                        </div>
-                    </div>
-                `;
-            }).join('')}
-        </div>
-    `;
-    actions.innerHTML = renderHostPreGameControls(room, isHost, '🔄 Další kolo kostek');
-}
+    // --- HLAVNÍ HRACÍ FÁZE (roll / select / bust) ---
+    syncLocalSelectionContext(room);
 
-export async function rollKostkyDice() {
-    if (!state.currentRoomId || !state.currentRoomData || !state.currentUser || state.isActionLocked) return;
-    const room = state.currentRoomData;
-    const gs = room.gameState || {};
-    if (room.status !== 'playing' || room.gameType !== 'kostky' || gs.activePlayerUid !== state.currentUser.uid) return;
+    const activeUid = gs.activePlayerUid;
+    const activeName = getPlayerNick(players, activeUid);
+    const isMyTurn = isPlayer && activeUid === state.currentUser.uid;
+    const dice = gs.dice || [];
+    const keptDice = gs.keptDice || [];
+    const remainingPoolCount = Math.max(1, 6 - keptDice.length);
+    const scorableIds = getScorableDieIds(dice);
 
-    state.isActionLocked = true;
-    try {
-        const dice = [
-            Math.floor(Math.random() * 6) + 1,
-            Math.floor(Math.random() * 6) + 1,
-            Math.floor(Math.random() * 6) + 1
-        ];
-        const sum = dice[0] + dice[1] + dice[2];
-        const rolls = { ...(gs.rolls || {}), [state.currentUser.uid]: { dice, sum } };
-        const players = room.players || [];
-        const nextPlayer = players.find(p => !rolls[p.uid]);
+    const rollKey = `${gs.roundNumber || 1}_${activeUid}_${gs.rollNumber || 0}`;
+    const shouldAnimateDice = dice.length > 0 && rollKey !== lastAnimatedRollKey;
+    if (dice.length > 0) lastAnimatedRollKey = rollKey;
 
-        const chat = [...(room.chat || []).slice(-38), {
-            sender: 'Systém',
-            text: `🎲 ${state.userProfile.nickname} hodil [${dice.join(', ')}] = ${sum}.`,
-            time: Date.now(),
-            system: true
-        }];
+    const selectedDiceObjs = dice.filter(d => localSelectedIds.has(d.id));
+    const selEval = evaluateFarkleSelection(selectedDiceObjs.map(d => d.value));
+    const hasValidSelection = selectedDiceObjs.length > 0 && selEval.valid;
+    const remainingAfterSel = dice.length - selectedDiceObjs.length;
+    const isHotNext = hasValidSelection && remainingAfterSel === 0;
+    const activeTotalScore = gs.scores?.[activeUid] || 0;
+    const bankTotal = (gs.turnTempScore || 0) + (hasValidSelection ? selEval.score : 0);
 
-        if (nextPlayer) {
-            await writeRoomUpdate(state.currentRoomId, {
-                gameState: {
-                    ...gs,
-                    rolls,
-                    lastRollUid: state.currentUser.uid,
-                    activePlayerUid: nextPlayer.uid
-                },
-                chat
-            });
-        } else {
-            let maxSum = -1;
-            let winnerUids = [];
-            for (const p of players) {
-                const s = rolls[p.uid]?.sum ?? -1;
-                if (s > maxSum) {
-                    maxSum = s;
-                    winnerUids = [p.uid];
-                } else if (s === maxSum) {
-                    winnerUids.push(p.uid);
-                }
+    if (gs.isBust) {
+        statusText.textContent = isMyTurn
+            ? `💥 Nic nepadlo! Ztrácíš ${gs.turnTempScore || 0} odložených bodů.`
+            : `💥 ${activeName} hodil nic a ztrácí ${gs.turnTempScore || 0} bodů.`;
+    } else if (gs.phase === 'roll') {
+        statusText.textContent = isMyTurn
+            ? (gs.hotDiceBanner ? '🔥 Horké kostky! Hoď znovu všemi 6 kostkami nebo zapiš.' : '🎯 Jsi na tahu! Klikni na Hodit.')
+            : `⏳ Na tahu je ${activeName}...`;
+    } else {
+        statusText.textContent = isMyTurn
+            ? 'Označ kostky na body a zvol Házet dál nebo Zapsat.'
+            : `👀 ${activeName} vybírá kostky (bokem +${gs.turnTempScore || 0} b.)...`;
+    }
+
+    // Vykreslení rozházených kostek na stole
+    let trayInnerHtml = '';
+    if (dice.length === 0) {
+        trayInnerHtml = `
+            <div class="w-full h-full flex flex-col items-center justify-center text-center px-4 gap-2">
+                ${gs.hotDiceBanner ? `
+                    <span class="px-3 py-1 rounded-full bg-amber-500/25 border border-amber-400 text-amber-200 text-xs font-extrabold">
+                        🔥 Horké kostky! Všech 6 kostek bodovalo — máš +${gs.turnTempScore || 0} b.
+                    </span>
+                ` : ''}
+                <p class="text-sm font-bold text-emerald-100/85">
+                    ${isMyTurn ? `Připraven hodit ${remainingPoolCount} kostek` : `${escapeHtml(activeName)} se chystá hodit ${remainingPoolCount} kostek`}
+                </p>
+                ${gs.lastTurnSummary ? `<p class="text-xs text-emerald-200/65 max-w-md">${escapeHtml(gs.lastTurnSummary)}</p>` : ''}
+            </div>
+        `;
+    } else {
+        trayInnerHtml = dice.map(d => {
+            const isSelected = localSelectedIds.has(d.id);
+            const isScorable = scorableIds.has(d.id);
+            const canClick = isMyTurn && gs.phase === 'select' && !gs.isBust;
+
+            let ringCls = 'ring-0';
+            if (isSelected) {
+                ringCls = 'ring-4 ring-amber-400 shadow-[0_0_22px_rgba(251,191,36,0.9)]';
+            } else if (gs.isBust) {
+                ringCls = 'opacity-65 grayscale-[35%]';
+            } else if (canClick && isScorable) {
+                ringCls = 'hover:ring-2 hover:ring-emerald-300/90 hover:scale-105 cursor-pointer';
+            } else if (canClick && !isScorable) {
+                ringCls = 'opacity-55 cursor-not-allowed';
             }
 
-            const pot = room.pot || 0;
-            const baseShare = Math.floor(pot / winnerUids.length);
-            const remainder = pot % winnerUids.length;
+            const transformStyle = `left:${d.x}%; top:${d.y}%; transform:translate(-50%, -50%) rotate(${d.rot}deg)${isSelected ? ' scale(1.1)' : ''};`;
+            return `
+                <button type="button"
+                    ${canClick ? `onclick="toggleFarkleDie('${d.id}')"` : 'disabled'}
+                    style="${transformStyle}"
+                    class="absolute rounded-xl transition-all duration-150 focus:outline-none ${ringCls}"
+                    title="${isScorable ? 'Kliknutím vybrat / odebrat kostku' : 'Nebodující kostka'}">
+                    ${renderDiceSVG(d.value, shouldAnimateDice, 'w-11 h-11 sm:w-14 sm:h-14')}
+                    ${isSelected ? `<span class="absolute -top-2 -right-2 w-5 h-5 rounded-full bg-amber-400 text-slate-950 font-black text-[11px] flex items-center justify-center shadow">✓</span>` : ''}
+                </button>
+            `;
+        }).join('');
+    }
 
-            await Promise.all(winnerUids.map(async (wUid, idx) => {
-                const uData = await readUser(wUid);
-                if (uData) {
-                    await writeUserUpdate(wUid, {
-                        credits: (uData.credits || 0) + baseShare + (idx === 0 ? remainder : 0),
-                        wins: (uData.wins || 0) + 1
-                    });
-                }
-            }));
+    // Panel s odloženými kostkami a živým součtem výběru
+    const keptRowHtml = keptDice.length > 0 || (gs.turnTempScore || 0) > 0 ? `
+        <div class="flex flex-wrap items-center justify-between gap-2 bg-black/35 border border-white/10 rounded-xl px-3 py-2 text-xs w-full max-w-2xl">
+            <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="text-slate-300 font-semibold">Bokem:</span>
+                ${keptDice.length > 0
+                    ? keptDice.map(kd => renderDiceSVG(kd.value, false, 'w-6 h-6 sm:w-7 sm:h-7')).join('')
+                    : `<span class="text-amber-200/80 italic">🔥 Horké kostky (reset na 6)</span>`}
+            </div>
+            <span class="font-black text-emerald-300 shrink-0">Mezisoučet: +${gs.turnTempScore || 0}</span>
+        </div>
+    ` : '';
 
-            const winnerNames = winnerUids
-                .map(uid => state.allUsersMap[uid]?.nickname || players.find(p => p.uid === uid)?.nickname || 'Hráč')
-                .join(' & ');
-            const summaryText = winnerUids.length > 1
-                ? `🏆 Remíza! ${winnerNames} si dělí bank ${pot} 🪙 se součtem ${maxSum}!`
-                : `🏆 ${winnerNames} vyhrává celý bank ${pot} 🪙 se součtem ${maxSum}!`;
+    let selectionBarHtml = '';
+    if (dice.length > 0 && !gs.isBust) {
+        if (isMyTurn) {
+            selectionBarHtml = `
+                <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-950/60 border ${selectedDiceObjs.length === 0 ? 'border-white/10' : selEval.valid ? 'border-amber-400/60' : 'border-rose-500/70'} rounded-xl px-3 py-2 text-xs w-full max-w-2xl">
+                    <div class="min-w-0">
+                        ${selectedDiceObjs.length === 0
+                            ? `<span class="text-slate-300">Označ minimálně 1 bodovanou kostku (např. 1 nebo 5).</span>`
+                            : selEval.valid
+                                ? `<span class="text-amber-300 font-bold">Vybráno: +${selEval.score} b. <span class="text-emerald-200/85 font-medium">(${escapeHtml(selEval.label)})</span></span>`
+                                : `<span class="text-rose-300 font-bold">⚠️ Neplatný výběr: ${escapeHtml(selEval.label)}</span>`}
+                    </div>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                        <button type="button" onclick="selectAllScoringFarkleDice()"
+                            class="px-2 py-1 rounded-lg bg-emerald-700/80 hover:bg-emerald-600 text-white font-bold text-[11px] transition">
+                            Vybrat bodované
+                        </button>
+                        ${selectedDiceObjs.length > 0 ? `
+                            <button type="button" onclick="clearFarkleSelection()"
+                                class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-[11px] transition">
+                                Zrušit
+                            </button>
+                        ` : ''}
+                    </div>
+                </div>
+            `;
+        } else {
+            selectionBarHtml = `
+                <p class="text-xs text-emerald-200/75 text-center">
+                    ${escapeHtml(activeName)} má zatím bokem <strong>+${gs.turnTempScore || 0} b.</strong> (celkem ${activeTotalScore + (gs.turnTempScore || 0)} b. při zápisu)
+                </p>
+            `;
+        }
+    }
 
-            chat.push({
-                sender: 'Systém',
-                text: summaryText,
-                time: Date.now(),
-                system: true
-            });
+    center.innerHTML = `
+        <div class="w-full flex flex-col items-center gap-3">
+            ${renderOnTableStandings(room, gs)}
+            ${renderSidePotsStrip(gs.pots, players)}
 
-            await writeRoomUpdate(state.currentRoomId, {
-                status: 'round_end',
+            <!-- Stůl pro rozházené kostky -->
+            <div class="relative w-full max-w-2xl h-[245px] sm:h-[285px] rounded-2xl border-2 ${gs.isBust
+                ? 'border-rose-500/70 bg-rose-950/25'
+                : 'border-emerald-400/25 bg-black/25'} shadow-inner overflow-hidden">
+                ${trayInnerHtml}
+            </div>
+
+            ${keptRowHtml}
+            ${selectionBarHtml}
+        </div>
+    `;
+
+    // --- TLAČÍTKA AKCÍ ---
+    if (!isMyTurn) {
+        actions.innerHTML = `<p class="text-xs text-emerald-100/75">${isPlayer ? 'Počkej na svůj tah...' : 'Sleduješ hru živě jako divák.'}</p>`;
+        return;
+    }
+
+    if (gs.isBust) {
+        actions.innerHTML = `
+            <button onclick="confirmFarkleBust()"
+                class="px-7 py-3.5 rounded-2xl bg-gradient-to-r from-rose-600 to-rose-500 hover:from-rose-500 hover:to-rose-400 text-white font-black text-base shadow-xl transition active:scale-95">
+                ➡️ Další hráč (nic nepadlo)
+            </button>
+        `;
+        return;
+    }
+
+    if (gs.phase === 'roll') {
+        const canBankHot = (gs.turnTempScore || 0) > 0;
+        actions.innerHTML = `
+            <button onclick="rollFarkleDice()"
+                class="px-8 py-3.5 rounded-2xl bg-gradient-to-r from-amber-500 to-yellow-400 hover:from-amber-400 hover:to-yellow-300 text-slate-950 font-black text-base shadow-2xl transition active:scale-95">
+                🎲 Hodit (${remainingPoolCount} ${remainingPoolCount === 1 ? 'kostka' : remainingPoolCount < 5 ? 'kostky' : 'kostek'})
+            </button>
+            ${canBankHot ? `
+                <button onclick="bankFarkleScore()"
+                    class="px-6 py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-base shadow-xl transition active:scale-95">
+                    💾 Zapsat (+${gs.turnTempScore})
+                </button>
+            ` : ''}
+        `;
+        return;
+    }
+
+    // phase === 'select'
+    const rollAgainLabel = isHotNext
+        ? '🎲 Házet dál (🔥 znovu 6!)'
+        : hasValidSelection
+            ? `🎲 Házet dál (${remainingAfterSel} ${remainingAfterSel === 1 ? 'kostka' : remainingAfterSel < 5 ? 'kostky' : 'kostek'})`
+            : '🎲 Házet dál';
+
+    const bankLabel = hasValidSelection
+        ? `💾 Zapsat (+${bankTotal})`
+        : '💾 Zapsat';
+
+    actions.innerHTML = `
+        <button onclick="rollAgainFarkle()" ${!hasValidSelection ? 'disabled' : ''}
+            class="px-6 py-3.5 rounded-2xl font-black text-sm sm:text-base shadow-xl transition ${hasValidSelection
+                ? 'bg-gradient-to-r from-amber-500 to-yellow-400 hover:from-amber-400 hover:to-yellow-300 text-slate-950 active:scale-95'
+                : 'bg-slate-700/80 text-slate-400 cursor-not-allowed'}">
+            ${rollAgainLabel}
+        </button>
+        <button onclick="bankFarkleScore()" ${!hasValidSelection ? 'disabled' : ''}
+            class="px-6 py-3.5 rounded-2xl font-black text-sm sm:text-base shadow-xl transition ${hasValidSelection
+                ? 'bg-emerald-600 hover:bg-emerald-500 text-white active:scale-95'
+                : 'bg-slate-700/80 text-slate-400 cursor-not-allowed'}">
+            ${bankLabel}
+        </button>
+    `;
+}
+
+// ---------- Lokální výběr kostek (bez zpoždění sítě) ----------
+
+export function toggleFarkleDie(dieId) {
+    if (!lastRenderCtx) return;
+    const { room, isPlayer, isHost } = lastRenderCtx;
+    const gs = room.gameState || {};
+    if (room.status !== 'playing' || !isPlayer || gs.activePlayerUid !== state.currentUser?.uid) return;
+    if (gs.phase !== 'select' || gs.isBust) return;
+
+    syncLocalSelectionContext(room);
+    const dice = gs.dice || [];
+    const dieObj = dice.find(d => d.id === dieId);
+    if (!dieObj) return;
+
+    if (localSelectedIds.has(dieId)) {
+        localSelectedIds.delete(dieId);
+    } else {
+        const scorableIds = getScorableDieIds(dice);
+        if (!scorableIds.has(dieId)) {
+            showToast(`Kostka ${dieObj.value} sama o sobě neboduje.`, 'info');
+            return;
+        }
+        localSelectedIds.add(dieId);
+    }
+
+    renderKostkyTable(room, isPlayer, isHost);
+}
+window.toggleFarkleDie = toggleFarkleDie;
+
+export function selectAllScoringFarkleDice() {
+    if (!lastRenderCtx) return;
+    const { room, isPlayer, isHost } = lastRenderCtx;
+    const gs = room.gameState || {};
+    if (room.status !== 'playing' || !isPlayer || gs.activePlayerUid !== state.currentUser?.uid) return;
+    if (gs.phase !== 'select' || gs.isBust) return;
+
+    syncLocalSelectionContext(room);
+    const best = findBestScoringSubset(gs.dice || []);
+    localSelectedIds = new Set(best.ids);
+    renderKostkyTable(room, isPlayer, isHost);
+}
+window.selectAllScoringFarkleDice = selectAllScoringFarkleDice;
+
+export function clearFarkleSelection() {
+    if (!lastRenderCtx) return;
+    const { room, isPlayer, isHost } = lastRenderCtx;
+    syncLocalSelectionContext(room);
+    localSelectedIds = new Set();
+    renderKostkyTable(room, isPlayer, isHost);
+}
+window.clearFarkleSelection = clearFarkleSelection;
+
+// ---------- Herní akce (atomické transakce do Firestore) ----------
+
+export async function rollFarkleDice() {
+    if (!state.currentRoomId || !state.currentRoomData || !state.currentUser || state.isActionLocked) return;
+    const tableId = state.currentRoomId;
+    const myUid = state.currentUser.uid;
+    state.isActionLocked = true;
+
+    try {
+        await runTransaction(db, async (tx) => {
+            const ref = roomDoc(tableId);
+            const snap = await tx.get(ref);
+            if (!snap.exists()) return;
+            const latest = snap.data();
+            const gs = latest.gameState || {};
+            if (latest.status !== 'playing' || latest.gameType !== 'kostky') return;
+            if (gs.phase !== 'roll' || gs.activePlayerUid !== myUid) return;
+
+            const keptDice = gs.keptDice || [];
+            const diceCount = Math.max(1, 6 - keptDice.length);
+            const nextRollNum = (gs.rollNumber || 0) + 1;
+            const newDice = generateScatteredDice(diceCount, nextRollNum);
+            const isBust = !hasAnyScoringRoll(newDice);
+            const players = latest.players || [];
+            const myNick = getPlayerNick(players, myUid);
+
+            const chat = [...(latest.chat || []).slice(-38)];
+            if (isBust) {
+                chat.push({
+                    sender: 'Systém',
+                    text: `💥 ${myNick} hodil [${newDice.map(d => d.value).join(', ')}] — nic nepadlo (ztrácí ${gs.turnTempScore || 0} b.)!`,
+                    time: Date.now(),
+                    system: true
+                });
+            }
+
+            tx.update(ref, {
                 gameState: {
                     ...gs,
-                    rolls,
-                    lastRollUid: state.currentUser.uid,
-                    activePlayerUid: null,
-                    winnerUids,
-                    summaryText
+                    phase: isBust ? 'bust' : 'select',
+                    dice: newDice,
+                    rollNumber: nextRollNum,
+                    selectedDiceIds: [],
+                    isBust,
+                    hotDiceBanner: false,
+                    bustMessage: isBust ? `Nic nepadlo! Ztrácíš ${gs.turnTempScore || 0} odložených bodů.` : ''
                 },
                 chat
             });
-        }
+        });
     } catch (err) {
-        console.error("Chyba hodu kostkami:", err);
-        showToast("Nepodařilo se hodit kostkami.", "error");
+        console.error('Chyba hodu Farkle:', err);
+        showToast('Nepodařilo se hodit kostkami.', 'error');
     } finally {
         state.isActionLocked = false;
     }
 }
-window.rollKostkyDice = rollKostkyDice;
+window.rollFarkleDice = rollFarkleDice;
+
+export async function rollAgainFarkle() {
+    if (!state.currentRoomId || !state.currentRoomData || !state.currentUser || state.isActionLocked) return;
+    const room = state.currentRoomData;
+    const gsNow = room.gameState || {};
+    syncLocalSelectionContext(room);
+
+    const selectedIdsSnapshot = [...localSelectedIds];
+    const selectedObjs = (gsNow.dice || []).filter(d => selectedIdsSnapshot.includes(d.id));
+    const selEval = evaluateFarkleSelection(selectedObjs.map(d => d.value));
+
+    if (!selEval.valid || selectedObjs.length === 0) {
+        showToast('Vyber platnou bodovanou kombinaci (minimálně 1 kostku).', 'error');
+        return;
+    }
+
+    const tableId = state.currentRoomId;
+    const myUid = state.currentUser.uid;
+    state.isActionLocked = true;
+
+    try {
+        await runTransaction(db, async (tx) => {
+            const ref = roomDoc(tableId);
+            const snap = await tx.get(ref);
+            if (!snap.exists()) return;
+            const latest = snap.data();
+            const gs = latest.gameState || {};
+            if (latest.status !== 'playing' || latest.gameType !== 'kostky') return;
+            if (gs.phase !== 'select' || gs.isBust || gs.activePlayerUid !== myUid) return;
+
+            const selSet = new Set(selectedIdsSnapshot);
+            const currentDice = gs.dice || [];
+            const chosen = currentDice.filter(d => selSet.has(d.id));
+            if (chosen.length === 0) return;
+
+            const ev = evaluateFarkleSelection(chosen.map(d => d.value));
+            if (!ev.valid) return;
+
+            const nextTemp = (gs.turnTempScore || 0) + ev.score;
+            const remainingCount = currentDice.length - chosen.length;
+            const isHot = remainingCount === 0;
+            const nextRollNum = (gs.rollNumber || 0) + 1;
+            const nextKept = isHot ? [] : [...(gs.keptDice || []), ...chosen];
+            const nextDice = generateScatteredDice(isHot ? 6 : remainingCount, nextRollNum);
+            const isBust = !hasAnyScoringRoll(nextDice);
+
+            const players = latest.players || [];
+            const myNick = getPlayerNick(players, myUid);
+            const chat = [...(latest.chat || []).slice(-38)];
+
+            if (isHot) {
+                chat.push({
+                    sender: 'Systém',
+                    text: `🔥 ${myNick} využil všech 6 kostek (mezisoučet +${nextTemp} b.) a hází znovu se 6!`,
+                    time: Date.now(),
+                    system: true
+                });
+            }
+            if (isBust) {
+                chat.push({
+                    sender: 'Systém',
+                    text: `💥 ${myNick} hodil [${nextDice.map(d => d.value).join(', ')}] — nic nepadlo (ztrácí ${nextTemp} b.)!`,
+                    time: Date.now(),
+                    system: true
+                });
+            }
+
+            tx.update(ref, {
+                gameState: {
+                    ...gs,
+                    phase: isBust ? 'bust' : 'select',
+                    turnTempScore: nextTemp,
+                    keptDice: nextKept,
+                    dice: nextDice,
+                    selectedDiceIds: [],
+                    rollNumber: nextRollNum,
+                    isBust,
+                    hotDiceBanner: isHot,
+                    bustMessage: isBust ? `Nic nepadlo! Ztrácíš ${nextTemp} odložených bodů.` : ''
+                },
+                chat
+            });
+        });
+
+        localSelectedIds = new Set();
+    } catch (err) {
+        console.error('Chyba dalšího hodu Farkle:', err);
+        showToast('Nepodařilo se hodit znovu.', 'error');
+    } finally {
+        state.isActionLocked = false;
+    }
+}
+window.rollAgainFarkle = rollAgainFarkle;
+
+export async function confirmFarkleBust() {
+    if (!state.currentRoomId || !state.currentRoomData || !state.currentUser || state.isActionLocked) return;
+    const tableId = state.currentRoomId;
+    const myUid = state.currentUser.uid;
+    state.isActionLocked = true;
+
+    try {
+        await runTransaction(db, async (tx) => {
+            const ref = roomDoc(tableId);
+            const snap = await tx.get(ref);
+            if (!snap.exists()) return;
+            const latest = snap.data();
+            const gs = latest.gameState || {};
+            if (latest.status !== 'playing' || latest.gameType !== 'kostky') return;
+            if (!gs.isBust || gs.activePlayerUid !== myUid) return;
+
+            const players = latest.players || [];
+            const myNick = getPlayerNick(players, myUid);
+            const chat = [...(latest.chat || []).slice(-38)];
+            const lastTurnSummary = `💥 ${myNick} zapsal 0 bodů (nic nepadlo).`;
+            const updatedScores = { ...(gs.scores || {}) };
+
+            const transition = computePostTurnTransition(players, gs, myUid, updatedScores, lastTurnSummary, chat);
+
+            if (transition.action === 'finalize') {
+                const fin = buildFinalRankingAndPots(players, transition.nextGameState, false);
+                const payoutUids = Object.keys(fin.winningsByUid).filter(uid => fin.winningsByUid[uid] > 0);
+                const winRank1Set = new Set(fin.winnerUids);
+                const readUids = [...new Set([...payoutUids, ...fin.winnerUids])];
+                const uSnaps = await Promise.all(readUids.map(uid => tx.get(userDoc(uid))));
+
+                readUids.forEach((uid, idx) => {
+                    const uSnap = uSnaps[idx];
+                    if (!uSnap.exists()) return;
+                    const uData = uSnap.data();
+                    const won = fin.winningsByUid[uid] || 0;
+                    tx.update(userDoc(uid), {
+                        credits: (uData.credits || 0) + won,
+                        wins: (uData.wins || 0) + (winRank1Set.has(uid) ? 1 : 0)
+                    });
+                });
+
+                transition.chat.push({
+                    sender: 'Systém',
+                    text: `${fin.summaryText} ${fin.potText}`,
+                    time: Date.now(),
+                    system: true
+                });
+
+                tx.update(ref, {
+                    status: 'round_end',
+                    gameState: {
+                        ...transition.nextGameState,
+                        phase: 'round_end',
+                        activePlayerUid: null,
+                        finalRanking: fin.finalRanking,
+                        potResults: fin.potResults,
+                        winnerUids: fin.winnerUids,
+                        summaryText: fin.summaryText
+                    },
+                    chat: transition.chat
+                });
+            } else {
+                tx.update(ref, {
+                    gameState: transition.nextGameState,
+                    chat: transition.chat
+                });
+            }
+        });
+
+        localSelectedIds = new Set();
+    } catch (err) {
+        console.error('Chyba předání tahu po bustu:', err);
+        showToast('Nepodařilo se předat tah.', 'error');
+    } finally {
+        state.isActionLocked = false;
+    }
+}
+window.confirmFarkleBust = confirmFarkleBust;
+
+export async function bankFarkleScore() {
+    if (!state.currentRoomId || !state.currentRoomData || !state.currentUser || state.isActionLocked) return;
+    const room = state.currentRoomData;
+    const gsNow = room.gameState || {};
+    syncLocalSelectionContext(room);
+
+    const selectedIdsSnapshot = [...localSelectedIds];
+    if (gsNow.phase === 'select') {
+        const chosen = (gsNow.dice || []).filter(d => selectedIdsSnapshot.includes(d.id));
+        const ev = evaluateFarkleSelection(chosen.map(d => d.value));
+        if (!ev.valid || chosen.length === 0) {
+            showToast('Pro zápis označ alespoň 1 bodovanou kostku.', 'error');
+            return;
+        }
+    } else if (!(gsNow.phase === 'roll' && (gsNow.turnTempScore || 0) > 0)) {
+        return;
+    }
+
+    const tableId = state.currentRoomId;
+    const myUid = state.currentUser.uid;
+    state.isActionLocked = true;
+
+    try {
+        await runTransaction(db, async (tx) => {
+            const ref = roomDoc(tableId);
+            const snap = await tx.get(ref);
+            if (!snap.exists()) return;
+            const latest = snap.data();
+            const gs = latest.gameState || {};
+            if (latest.status !== 'playing' || latest.gameType !== 'kostky') return;
+            if (gs.activePlayerUid !== myUid || gs.isBust) return;
+
+            let gained = gs.turnTempScore || 0;
+            if (gs.phase === 'select') {
+                const selSet = new Set(selectedIdsSnapshot);
+                const chosen = (gs.dice || []).filter(d => selSet.has(d.id));
+                const ev = evaluateFarkleSelection(chosen.map(d => d.value));
+                if (!ev.valid || chosen.length === 0) return;
+                gained += ev.score;
+            } else if (!(gs.phase === 'roll' && gained > 0)) {
+                return;
+            }
+
+            const players = latest.players || [];
+            const myNick = getPlayerNick(players, myUid);
+            const updatedScores = { ...(gs.scores || {}), [myUid]: (gs.scores?.[myUid] || 0) + gained };
+            const lastTurnSummary = `✅ ${myNick} zapsal +${gained} bodů (celkem ${updatedScores[myUid]}).`;
+            const chat = [...(latest.chat || []).slice(-38), {
+                sender: 'Systém',
+                text: lastTurnSummary,
+                time: Date.now(),
+                system: true
+            }];
+
+            const transition = computePostTurnTransition(players, gs, myUid, updatedScores, lastTurnSummary, chat);
+
+            if (transition.action === 'finalize') {
+                const fin = buildFinalRankingAndPots(players, transition.nextGameState, false);
+                const payoutUids = Object.keys(fin.winningsByUid).filter(uid => fin.winningsByUid[uid] > 0);
+                const winRank1Set = new Set(fin.winnerUids);
+                const readUids = [...new Set([...payoutUids, ...fin.winnerUids])];
+                const uSnaps = await Promise.all(readUids.map(uid => tx.get(userDoc(uid))));
+
+                readUids.forEach((uid, idx) => {
+                    const uSnap = uSnaps[idx];
+                    if (!uSnap.exists()) return;
+                    const uData = uSnap.data();
+                    const won = fin.winningsByUid[uid] || 0;
+                    tx.update(userDoc(uid), {
+                        credits: (uData.credits || 0) + won,
+                        wins: (uData.wins || 0) + (winRank1Set.has(uid) ? 1 : 0)
+                    });
+                });
+
+                transition.chat.push({
+                    sender: 'Systém',
+                    text: `${fin.summaryText} ${fin.potText}`,
+                    time: Date.now(),
+                    system: true
+                });
+
+                tx.update(ref, {
+                    status: 'round_end',
+                    gameState: {
+                        ...transition.nextGameState,
+                        phase: 'round_end',
+                        activePlayerUid: null,
+                        finalRanking: fin.finalRanking,
+                        potResults: fin.potResults,
+                        winnerUids: fin.winnerUids,
+                        summaryText: fin.summaryText
+                    },
+                    chat: transition.chat
+                });
+            } else {
+                tx.update(ref, {
+                    gameState: transition.nextGameState,
+                    chat: transition.chat
+                });
+            }
+        });
+
+        localSelectedIds = new Set();
+    } catch (err) {
+        console.error('Chyba zápisu bodů Farkle:', err);
+        showToast('Nepodařilo se zapsat body.', 'error');
+    } finally {
+        state.isActionLocked = false;
+    }
+}
+window.bankFarkleScore = bankFarkleScore;
+
+export async function rollFarkleTiebreak() {
+    if (!state.currentRoomId || !state.currentRoomData || !state.currentUser || state.isActionLocked) return;
+    const tableId = state.currentRoomId;
+    const myUid = state.currentUser.uid;
+    state.isActionLocked = true;
+
+    try {
+        await runTransaction(db, async (tx) => {
+            const ref = roomDoc(tableId);
+            const snap = await tx.get(ref);
+            if (!snap.exists()) return;
+            const latest = snap.data();
+            const gs = latest.gameState || {};
+            if (latest.status !== 'playing' || latest.gameType !== 'kostky') return;
+            if (gs.phase !== 'tiebreak' || gs.activePlayerUid !== myUid) return;
+
+            const players = latest.players || [];
+            const myNick = getPlayerNick(players, myUid);
+            const diceObjs = generateScatteredDice(6, (gs.tiebreakLevel || 1) * 100);
+            const diceVals = diceObjs.map(d => d.value);
+            const best = findBestScoringSubset(diceObjs);
+            const sum = diceVals.reduce((a, b) => a + b, 0);
+
+            const tiebreakRolls = {
+                ...(gs.tiebreakRolls || {}),
+                [myUid]: { dice: diceVals, score: best.score, label: best.label, sum }
+            };
+            const tiebreakScoresSeq = {
+                ...(gs.tiebreakScoresSeq || {}),
+                [myUid]: [...(gs.tiebreakScoresSeq?.[myUid] || []), best.score]
+            };
+            const tiebreakSumSeq = {
+                ...(gs.tiebreakSumSeq || {}),
+                [myUid]: [...(gs.tiebreakSumSeq?.[myUid] || []), sum]
+            };
+
+            const chat = [...(latest.chat || []).slice(-38), {
+                sender: 'Systém',
+                text: `⚔️ ${myNick} hodil v rozhozu [${diceVals.join(', ')}] = ${best.score} b. (${best.label}).`,
+                time: Date.now(),
+                system: true
+            }];
+
+            const participants = gs.tiebreakParticipants || [];
+            const nextUnrolled = participants.find(uid => !tiebreakRolls[uid]);
+
+            if (nextUnrolled) {
+                tx.update(ref, {
+                    gameState: {
+                        ...gs,
+                        tiebreakRolls,
+                        tiebreakScoresSeq,
+                        tiebreakSumSeq,
+                        activePlayerUid: nextUnrolled
+                    },
+                    chat
+                });
+                return;
+            }
+
+            // Všichni v aktuální skupině rozhozu už hodili
+            const historyEntry = {
+                level: gs.tiebreakLevel || 1,
+                rolls: participants.map(uid => ({
+                    uid,
+                    nickname: getPlayerNick(players, uid),
+                    dice: tiebreakRolls[uid]?.dice || [],
+                    score: tiebreakRolls[uid]?.score || 0,
+                    label: tiebreakRolls[uid]?.label || 'Nic (0 b.)',
+                    sum: tiebreakRolls[uid]?.sum || 0
+                }))
+            };
+            const tiebreakHistory = [...(gs.tiebreakHistory || []), historyEntry];
+            const reachedUids = (gs.tiebreakReachedUids || participants)
+                .filter(uid => players.some(p => p.uid === uid));
+
+            const curLevel = gs.tiebreakLevel || 1;
+            const tiedGroups = findTiedGroups(reachedUids, tiebreakScoresSeq);
+
+            if (tiedGroups.length > 0 && curLevel < MAX_TIEBREAK_ROUNDS) {
+                const nextGroup = tiedGroups[0];
+                const restGroups = tiedGroups.slice(1).map(uids => ({ uids }));
+                chat.push({
+                    sender: 'Systém',
+                    text: `⚔️ Další shoda (${nextGroup.map(u => getPlayerNick(players, u)).join(' & ')})! Pokračuje rozhoz kolem ${curLevel + 1}.`,
+                    time: Date.now(),
+                    system: true
+                });
+                tx.update(ref, {
+                    gameState: {
+                        ...gs,
+                        tiebreakParticipants: nextGroup,
+                        tiebreakGroupsPending: restGroups,
+                        tiebreakLevel: curLevel + 1,
+                        tiebreakRolls: {},
+                        tiebreakScoresSeq,
+                        tiebreakSumSeq,
+                        tiebreakHistory,
+                        activePlayerUid: nextGroup[0]
+                    },
+                    chat
+                });
+                return;
+            }
+
+            // Rozhoz je rozhodnutý (při vyčerpání MAX_TIEBREAK_ROUNDS rozhodne součet ok)
+            const nextGs = {
+                ...gs,
+                tiebreakRolls,
+                tiebreakScoresSeq,
+                tiebreakSumSeq,
+                tiebreakHistory
+            };
+            const fin = buildFinalRankingAndPots(players, nextGs, tiedGroups.length > 0);
+            const payoutUids = Object.keys(fin.winningsByUid).filter(uid => fin.winningsByUid[uid] > 0);
+            const winRank1Set = new Set(fin.winnerUids);
+            const readUids = [...new Set([...payoutUids, ...fin.winnerUids])];
+            const uSnaps = await Promise.all(readUids.map(uid => tx.get(userDoc(uid))));
+
+            readUids.forEach((uid, idx) => {
+                const uSnap = uSnaps[idx];
+                if (!uSnap.exists()) return;
+                const uData = uSnap.data();
+                const won = fin.winningsByUid[uid] || 0;
+                tx.update(userDoc(uid), {
+                    credits: (uData.credits || 0) + won,
+                    wins: (uData.wins || 0) + (winRank1Set.has(uid) ? 1 : 0)
+                });
+            });
+
+            chat.push({
+                sender: 'Systém',
+                text: `${fin.summaryText} ${fin.potText}`,
+                time: Date.now(),
+                system: true
+            });
+
+            tx.update(ref, {
+                status: 'round_end',
+                gameState: {
+                    ...nextGs,
+                    phase: 'round_end',
+                    activePlayerUid: null,
+                    finalRanking: fin.finalRanking,
+                    potResults: fin.potResults,
+                    winnerUids: fin.winnerUids,
+                    summaryText: fin.summaryText,
+                    lastTurnSummary: 'Rozhoz dokončen — pořadí na prvních místech určeno.'
+                },
+                chat
+            });
+        });
+    } catch (err) {
+        console.error('Chyba rozhozu Farkle:', err);
+        showToast('Nepodařilo se hodit rozhoz.', 'error');
+    } finally {
+        state.isActionLocked = false;
+    }
+}
+window.rollFarkleTiebreak = rollFarkleTiebreak;
+
+// Voláno z js/room.js, pokud hráč opustí stůl uprostřed rozehraného Farkle (zůstávají >= 2 hráči)
+export async function handleFarklePlayerLeft(room, targetUid, remainingPlayers, chat) {
+    const gs = room.gameState || {};
+    const remainingSet = new Set(remainingPlayers.map(p => p.uid));
+
+    const updatedScores = { ...(gs.scores || {}) };
+    const updatedPots = (gs.pots || []).map(pt => ({
+        ...pt,
+        eligibleUids: (pt.eligibleUids || []).filter(uid => remainingSet.has(uid))
+    }));
+    const updatedPlayed = (gs.playedThisRound || []).filter(uid => remainingSet.has(uid));
+
+    const baseGs = {
+        ...gs,
+        scores: updatedScores,
+        pots: updatedPots,
+        playedThisRound: updatedPlayed
+    };
+
+    const payOutAndEnd = async (finalGs, useSumTiebreak = false) => {
+        const fin = buildFinalRankingAndPots(remainingPlayers, finalGs, useSumTiebreak);
+        const payoutUids = Object.keys(fin.winningsByUid).filter(uid => fin.winningsByUid[uid] > 0);
+        const winRank1Set = new Set(fin.winnerUids);
+        const allUids = [...new Set([...payoutUids, ...fin.winnerUids])];
+
+        await Promise.all(allUids.map(async (uid) => {
+            const uData = await readUser(uid);
+            if (!uData) return;
+            await writeUserUpdate(uid, {
+                credits: (uData.credits || 0) + (fin.winningsByUid[uid] || 0),
+                wins: (uData.wins || 0) + (winRank1Set.has(uid) ? 1 : 0)
+            });
+        }));
+
+        const nextChat = [...chat, {
+            sender: 'Systém',
+            text: `${fin.summaryText} ${fin.potText}`,
+            time: Date.now(),
+            system: true
+        }];
+
+        return {
+            status: 'round_end',
+            gameState: {
+                ...finalGs,
+                phase: 'round_end',
+                activePlayerUid: null,
+                finalRanking: fin.finalRanking,
+                potResults: fin.potResults,
+                winnerUids: fin.winnerUids,
+                summaryText: fin.summaryText
+            },
+            chat: nextChat
+        };
+    };
+
+    // Odchod během rozhozu
+    if (gs.phase === 'tiebreak') {
+        const tiebreakReachedUids = (gs.tiebreakReachedUids || []).filter(uid => remainingSet.has(uid));
+        const tiebreakParticipants = (gs.tiebreakParticipants || []).filter(uid => remainingSet.has(uid));
+        const tiebreakRolls = { ...(gs.tiebreakRolls || {}) };
+        delete tiebreakRolls[targetUid];
+
+        const nextGs = {
+            ...baseGs,
+            tiebreakReachedUids,
+            tiebreakParticipants,
+            tiebreakRolls
+        };
+
+        if (tiebreakReachedUids.length <= 1) {
+            return await payOutAndEnd(nextGs, false);
+        }
+
+        const nextUnrolled = tiebreakParticipants.find(uid => !tiebreakRolls[uid]);
+        if (nextUnrolled) {
+            return {
+                status: 'playing',
+                gameState: {
+                    ...nextGs,
+                    activePlayerUid: gs.activePlayerUid === targetUid ? nextUnrolled : gs.activePlayerUid
+                },
+                chat
+            };
+        }
+
+        const tiedGroups = findTiedGroups(tiebreakReachedUids, gs.tiebreakScoresSeq || {});
+        if (tiedGroups.length > 0 && (gs.tiebreakLevel || 1) < MAX_TIEBREAK_ROUNDS) {
+            const nextGroup = tiedGroups[0];
+            return {
+                status: 'playing',
+                gameState: {
+                    ...nextGs,
+                    tiebreakParticipants: nextGroup,
+                    tiebreakGroupsPending: tiedGroups.slice(1).map(uids => ({ uids })),
+                    tiebreakLevel: (gs.tiebreakLevel || 1) + 1,
+                    tiebreakRolls: {},
+                    activePlayerUid: nextGroup[0]
+                },
+                chat
+            };
+        }
+        return await payOutAndEnd(nextGs, tiedGroups.length > 0);
+    }
+
+    // Odchod během normální hry
+    const playedSet = new Set(updatedPlayed);
+    const nextUnplayed = remainingPlayers.find(p => !playedSet.has(p.uid));
+
+    if (!nextUnplayed) {
+        if (gs.finalRoundActive) {
+            const reached = remainingPlayers.filter(p => (updatedScores[p.uid] || 0) >= (gs.targetScore || FARKLE_TARGET));
+            if (reached.length >= 2) {
+                const reachedUids = reached.map(p => p.uid);
+                return {
+                    status: 'playing',
+                    gameState: {
+                        ...baseGs,
+                        ...createCleanTurnFields(reachedUids[0]),
+                        phase: 'tiebreak',
+                        tiebreakParticipants: reachedUids,
+                        tiebreakReachedUids: reachedUids,
+                        tiebreakGroupsPending: [],
+                        tiebreakLevel: 1,
+                        tiebreakRolls: {},
+                        tiebreakScoresSeq: {},
+                        tiebreakSumSeq: {},
+                        tiebreakHistory: []
+                    },
+                    chat
+                };
+            }
+            return await payOutAndEnd(baseGs, false);
+        }
+
+        return {
+            status: 'playing',
+            gameState: {
+                ...baseGs,
+                ...createCleanTurnFields(remainingPlayers[0].uid),
+                roundNumber: (gs.roundNumber || 1) + 1,
+                playedThisRound: []
+            },
+            chat
+        };
+    }
+
+    if (gs.activePlayerUid === targetUid) {
+        return {
+            status: 'playing',
+            gameState: {
+                ...baseGs,
+                ...createCleanTurnFields(nextUnplayed.uid),
+                lastTurnSummary: 'Hráč na tahu opustil stůl — pokračuje další hráč.'
+            },
+            chat
+        };
+    }
+
+    return {
+        status: 'playing',
+        gameState: baseGs,
+        chat
+    };
+}
