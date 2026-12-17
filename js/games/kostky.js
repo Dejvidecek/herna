@@ -4,6 +4,7 @@ import { escapeHtml, renderDiceSVG, showToast } from '../utils.js';
 import { renderHostPreGameControls } from '../room.js';
 
 const MAX_TIEBREAK_ROUNDS = 5;
+const FARKLE_ROUND_END_SECONDS = 10;
 
 // Lokální stav výběru kostek a sledování animací (rychlé klikání bez zbytečných zápisů do Firestore)
 let localSelectionKey = '';
@@ -11,6 +12,117 @@ let localSelectedIds = new Set();
 let lastAnimatedRollKey = '';
 let lastAnimatedTiebreakKey = '';
 let lastRenderCtx = null;
+
+// Lokální odpočet 10 sekund na konci hry před návratem na sázky a pravidla
+let roundEndCountdownTimer = null;
+let activeRoundEndKey = null;
+let activeRoundEndDeadlineMs = 0;
+let roundEndResetInFlightKey = null;
+
+export function createFarkleRoundEndMeta() {
+    const now = Date.now();
+    return {
+        roundEndId: `${now}_${Math.random().toString(36).slice(2, 8)}`,
+        roundEndAt: now,
+        returnToWaitingAt: now + FARKLE_ROUND_END_SECONDS * 1000
+    };
+}
+
+export function clearFarkleRoundEndTimer() {
+    if (roundEndCountdownTimer) {
+        clearInterval(roundEndCountdownTimer);
+        roundEndCountdownTimer = null;
+    }
+    activeRoundEndKey = null;
+    activeRoundEndDeadlineMs = 0;
+}
+
+async function returnFarkleToWaiting(tableId, expectedRoundEndId) {
+    const guardKey = expectedRoundEndId || 'legacy_end';
+    if (roundEndResetInFlightKey === guardKey) return;
+    roundEndResetInFlightKey = guardKey;
+
+    try {
+        await runTransaction(db, async (tx) => {
+            const ref = roomDoc(tableId);
+            const snap = await tx.get(ref);
+            if (!snap.exists()) return;
+            const latest = snap.data();
+            if (latest.gameType !== 'kostky' || latest.status !== 'round_end') return;
+            if (expectedRoundEndId && latest.gameState?.roundEndId !== expectedRoundEndId) return;
+
+            const validUidSet = new Set((latest.players || []).map(p => p.uid));
+            const keptBets = {};
+            for (const [uid, val] of Object.entries(latest.playerBets || {})) {
+                if (validUidSet.has(uid)) keptBets[uid] = val;
+            }
+
+            tx.update(ref, {
+                status: 'waiting',
+                pot: 0,
+                gameState: null,
+                readyUids: [],
+                playerBets: keptBets
+            });
+        });
+    } catch (err) {
+        console.error('Chyba návratu Farkle na sázky:', err);
+        roundEndResetInFlightKey = null;
+        if (state.currentRoomId === tableId && state.currentRoomData?.status === 'round_end') {
+            setTimeout(() => {
+                if (state.currentRoomId === tableId && state.currentRoomData?.status === 'round_end') {
+                    returnFarkleToWaiting(tableId, expectedRoundEndId);
+                }
+            }, 1500);
+        }
+    }
+}
+
+function ensureRoundEndCountdown(room, gs) {
+    const tableId = room.id || 'table_kostky';
+    const expectedId = gs.roundEndId || null;
+    const endKey = expectedId || String(gs.returnToWaitingAt || gs.roundEndAt || 'legacy_end');
+
+    if (activeRoundEndKey !== endKey) {
+        clearFarkleRoundEndTimer();
+        activeRoundEndKey = endKey;
+        const rawRemaining = gs.returnToWaitingAt
+            ? gs.returnToWaitingAt - Date.now()
+            : FARKLE_ROUND_END_SECONDS * 1000;
+        const clampedRemaining = Math.min(FARKLE_ROUND_END_SECONDS * 1000, Math.max(0, rawRemaining));
+        activeRoundEndDeadlineMs = Date.now() + clampedRemaining;
+
+        if (clampedRemaining <= 0) {
+            returnFarkleToWaiting(tableId, expectedId);
+            return;
+        }
+
+        roundEndCountdownTimer = setInterval(() => {
+            if (state.currentRoomId !== tableId || state.currentRoomData?.status !== 'round_end') {
+                clearFarkleRoundEndTimer();
+                return;
+            }
+            const remMs = Math.max(0, activeRoundEndDeadlineMs - Date.now());
+            const remSec = Math.ceil(remMs / 1000);
+            const pct = Math.max(0, Math.min(100, (remMs / (FARKLE_ROUND_END_SECONDS * 1000)) * 100));
+
+            const countEl = document.getElementById('farkle-return-countdown');
+            if (countEl) countEl.textContent = String(remSec);
+            const progEl = document.getElementById('farkle-return-progress');
+            if (progEl) progEl.style.width = `${pct}%`;
+
+            if (remMs <= 0) {
+                if (roundEndCountdownTimer) {
+                    clearInterval(roundEndCountdownTimer);
+                    roundEndCountdownTimer = null;
+                }
+                const statusBox = document.getElementById('farkle-return-countdown-text');
+                if (statusBox) statusBox.textContent = 'Vracím na sázky a pravidla...';
+                returnFarkleToWaiting(tableId, expectedId);
+            }
+        }, 200);
+    }
+}
 
 function getPlayerNick(players, uid) {
     return state.allUsersMap[uid]?.nickname || players.find(p => p.uid === uid)?.nickname || 'Hráč';
@@ -694,11 +806,16 @@ export function renderKostkyTable(room, isPlayer, isHost) {
     const gs = room.gameState || {};
     const players = room.players || [];
 
+    if (room.status !== 'round_end') {
+        clearFarkleRoundEndTimer();
+        roundEndResetInFlightKey = null;
+    }
+
     // --- FÁZE ČEKÁNÍ ---
     if (room.status === 'waiting') {
         statusText.textContent = players.length < 2
             ? 'Čekání na alespoň 2 hráče ke stolu Farkle...'
-            : 'Zvolte si každý svou sázku (2–20 🪙) a správce může spustit hru!';
+            : 'Zvolte si každý svou sázku (2–20 🪙) a klikněte na Připraven!';
         center.innerHTML = `
             <div class="text-center space-y-4 max-w-xl">
                 <div class="flex items-center justify-center gap-2 flex-wrap">
@@ -720,12 +837,14 @@ export function renderKostkyTable(room, isPlayer, isHost) {
                 </div>
             </div>
         `;
-        actions.innerHTML = renderHostPreGameControls(room, isHost, '🎲 Zahájit Farkle');
+        actions.innerHTML = renderHostPreGameControls(room, isHost, '');
         return;
     }
 
-    // --- FÁZE KONCE HRY ---
+    // --- FÁZE KONCE HRY (10s odpočet před návratem na sázky a pravidla) ---
     if (room.status === 'round_end') {
+        ensureRoundEndCountdown(room, gs);
+
         const ranking = gs.finalRanking || [];
         const potResults = gs.potResults || [];
         statusText.textContent = gs.summaryText || 'Hra skončila!';
@@ -788,7 +907,23 @@ export function renderKostkyTable(room, isPlayer, isHost) {
                 ${potResultsHtml}
             </div>
         `;
-        actions.innerHTML = renderHostPreGameControls(room, isHost, '🔄 Další hra Farkle');
+
+        const remMs = Math.max(0, activeRoundEndDeadlineMs - Date.now());
+        const remSec = Math.ceil(remMs / 1000);
+        const pct = Math.max(0, Math.min(100, (remMs / (FARKLE_ROUND_END_SECONDS * 1000)) * 100));
+
+        actions.innerHTML = `
+            <div class="w-full max-w-md bg-black/40 border border-amber-400/40 rounded-2xl px-4 py-3 flex flex-col items-center gap-2">
+                <p id="farkle-return-countdown-text" class="text-xs sm:text-sm font-bold text-amber-200 text-center">
+                    ${remMs > 0
+                        ? `⏳ Návrat k sázkám a pravidlům za <span id="farkle-return-countdown" class="text-amber-300 font-black tabular-nums">${remSec}</span> s`
+                        : 'Vracím na sázky a pravidla...'}
+                </p>
+                <div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+                    <div id="farkle-return-progress" class="h-full bg-gradient-to-r from-amber-500 to-yellow-300 transition-all duration-200" style="width:${pct}%"></div>
+                </div>
+            </div>
+        `;
         return;
     }
 
@@ -868,7 +1003,6 @@ export function renderKostkyTable(room, isPlayer, isHost) {
     const dice = gs.dice || [];
     const keptDice = gs.keptDice || [];
     const remainingPoolCount = Math.max(1, 6 - keptDice.length);
-    const scorableIds = getScorableDieIds(dice);
 
     const rollKey = `${gs.roundNumber || 1}_${activeUid}_${gs.rollNumber || 0}`;
     const shouldAnimateDice = dice.length > 0 && rollKey !== lastAnimatedRollKey;
@@ -896,7 +1030,7 @@ export function renderKostkyTable(room, isPlayer, isHost) {
             : `👀 ${activeName} vybírá kostky (bokem +${gs.turnTempScore || 0} b.)...`;
     }
 
-    // Vykreslení rozházených kostek na stole
+    // Vykreslení rozházených kostek na stole (žádná aktivní kostka není zašedlá)
     let trayInnerHtml = '';
     if (dice.length === 0) {
         trayInnerHtml = `
@@ -915,7 +1049,6 @@ export function renderKostkyTable(room, isPlayer, isHost) {
     } else {
         trayInnerHtml = dice.map(d => {
             const isSelected = localSelectedIds.has(d.id);
-            const isScorable = scorableIds.has(d.id);
             const canClick = isMyTurn && gs.phase === 'select' && !gs.isBust;
 
             let ringCls = 'ring-0';
@@ -923,10 +1056,8 @@ export function renderKostkyTable(room, isPlayer, isHost) {
                 ringCls = 'ring-4 ring-amber-400 shadow-[0_0_22px_rgba(251,191,36,0.9)]';
             } else if (gs.isBust) {
                 ringCls = 'opacity-65 grayscale-[35%]';
-            } else if (canClick && isScorable) {
+            } else if (canClick) {
                 ringCls = 'hover:ring-2 hover:ring-emerald-300/90 hover:scale-105 cursor-pointer';
-            } else if (canClick && !isScorable) {
-                ringCls = 'opacity-55 cursor-not-allowed';
             }
 
             const transformStyle = `left:${d.x}%; top:${d.y}%; transform:translate(-50%, -50%) rotate(${d.rot}deg)${isSelected ? ' scale(1.1)' : ''};`;
@@ -935,7 +1066,7 @@ export function renderKostkyTable(room, isPlayer, isHost) {
                     ${canClick ? `onclick="toggleFarkleDie('${d.id}')"` : 'disabled'}
                     style="${transformStyle}"
                     class="absolute rounded-xl transition-all duration-150 focus:outline-none ${ringCls}"
-                    title="${isScorable ? 'Kliknutím vybrat / odebrat kostku' : 'Nebodující kostka'}">
+                    title="Kliknutím vybrat / odebrat kostku">
                     ${renderDiceSVG(d.value, shouldAnimateDice, 'w-11 h-11 sm:w-14 sm:h-14')}
                     ${isSelected ? `<span class="absolute -top-2 -right-2 w-5 h-5 rounded-full bg-amber-400 text-slate-950 font-black text-[11px] flex items-center justify-center shadow">✓</span>` : ''}
                 </button>
@@ -1325,6 +1456,7 @@ export async function confirmFarkleBust() {
                     status: 'round_end',
                     gameState: {
                         ...transition.nextGameState,
+                        ...createFarkleRoundEndMeta(),
                         phase: 'round_end',
                         activePlayerUid: null,
                         finalRanking: fin.finalRanking,
@@ -1437,6 +1569,7 @@ export async function bankFarkleScore() {
                     status: 'round_end',
                     gameState: {
                         ...transition.nextGameState,
+                        ...createFarkleRoundEndMeta(),
                         phase: 'round_end',
                         activePlayerUid: null,
                         finalRanking: fin.finalRanking,
@@ -1605,6 +1738,7 @@ export async function rollFarkleTiebreak() {
                 status: 'round_end',
                 gameState: {
                     ...nextGs,
+                    ...createFarkleRoundEndMeta(),
                     phase: 'round_end',
                     activePlayerUid: null,
                     finalRanking: fin.finalRanking,
@@ -1670,6 +1804,7 @@ export async function handleFarklePlayerLeft(room, targetUid, remainingPlayers, 
             status: 'round_end',
             gameState: {
                 ...finalGs,
+                ...createFarkleRoundEndMeta(),
                 phase: 'round_end',
                 activePlayerUid: null,
                 finalRanking: fin.finalRanking,
