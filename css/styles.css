@@ -87,6 +87,57 @@ body {
     animation: cardFlipReveal 0.32s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+/* Střídavé záření tlačítek Černá / Červená v Riziku */
+@keyframes slotGambleGlowBlack {
+    0%, 100% {
+        box-shadow: 0 0 22px 3px rgba(226, 232, 240, 0.78), 0 0 8px rgba(255, 255, 255, 0.45), inset 0 0 10px rgba(255, 255, 255, 0.14);
+        border-color: rgba(241, 245, 249, 0.95);
+        filter: brightness(1.22);
+    }
+    50% {
+        box-shadow: 0 0 4px rgba(148, 163, 184, 0.16);
+        border-color: rgba(71, 85, 105, 0.55);
+        filter: brightness(0.84);
+    }
+}
+
+@keyframes slotGambleGlowRed {
+    0%, 100% {
+        box-shadow: 0 0 5px rgba(244, 63, 94, 0.2);
+        border-color: rgba(190, 18, 60, 0.55);
+        filter: brightness(0.84);
+    }
+    50% {
+        box-shadow: 0 0 24px 4px rgba(244, 63, 94, 0.85), 0 0 10px rgba(251, 113, 133, 0.65), inset 0 0 10px rgba(255, 255, 255, 0.2);
+        border-color: rgba(253, 164, 175, 0.95);
+        filter: brightness(1.22);
+    }
+}
+
+.slot-gamble-glow-black {
+    animation: slotGambleGlowBlack 1.8s ease-in-out infinite;
+}
+
+.slot-gamble-glow-red {
+    animation: slotGambleGlowRed 1.8s ease-in-out infinite;
+}
+
+/* Jemné bílé dýchající záření otočené karty */
+@keyframes slotCardBreatheWhite {
+    0%, 100% {
+        transform: scale(1);
+        box-shadow: 0 0 8px 1px rgba(255, 255, 255, 0.26), 0 0 18px rgba(255, 255, 255, 0.12);
+    }
+    50% {
+        transform: scale(1.05);
+        box-shadow: 0 0 16px 3px rgba(255, 255, 255, 0.72), 0 0 30px rgba(255, 255, 255, 0.36);
+    }
+}
+
+.slot-card-breathe {
+    animation: slotCardBreatheWhite 2.4s ease-in-out infinite;
+}
+
 /* Jemný scrollbar pro chat a seznamy */
 ::-webkit-scrollbar {
     width: 6px;
