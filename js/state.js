@@ -33,6 +33,15 @@ export const state = {
 
 export const AVATARS = ['😎', '🤠', '🦊', '🦁', '🐼', '🐸', '🤖', '👻', '🧙', '🧛', '🥷', '👑'];
 
+// Pravidla Farkle (původně Souboj kostek)
+export const FARKLE_BETS = [2, 5, 10, 20];
+export const FARKLE_TARGET = 4000;
+
+export function normalizeFarkleBet(bet) {
+    const num = Number(bet);
+    return FARKLE_BETS.includes(num) ? num : 2;
+}
+
 // Pořadí hodnot v českém Macháčkovi od nejnižší (31) po nejvyšší (21 = Macháček)
 export const MACHACEK_ORDER = [
     31, 32,
@@ -46,10 +55,10 @@ export const MACHACEK_ORDER = [
 export const FIXED_TABLES_CONFIG = [
     {
         id: 'table_kostky',
-        name: 'Souboj kostek',
+        name: 'Farkle',
         gameType: 'kostky',
         icon: '🎲',
-        desc: 'Hoď 3 kostkami, nejvyšší součet bere celý bank.',
+        desc: '6 kostek do 4000 bodů — 1/5, postupky, trojice i horké kostky. Každý sází za své (boční banky).',
         defaultBet: 2,
         accent: 'emerald'
     },
@@ -191,7 +200,7 @@ export function createDefaultTableData(cfg) {
             createdAt: Date.now()
         };
     }
-    return {
+    const base = {
         name: cfg.name,
         gameType: cfg.gameType,
         bet: cfg.defaultBet,
@@ -209,4 +218,8 @@ export function createDefaultTableData(cfg) {
         }],
         createdAt: Date.now()
     };
+    if (cfg.gameType === 'kostky') {
+        base.playerBets = {};
+    }
+    return base;
 }
