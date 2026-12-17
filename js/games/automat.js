@@ -51,7 +51,7 @@ const SLOT_WIN_LINE_DISTRIBUTION = {
     tripleMixed: 0.04
 };
 
-const SLOT_WIN_CARD_REVEAL_MS = 1500;
+const SLOT_WIN_CARD_REVEAL_MS = 750;
 
 // Lokální časovač pro dočasné odkrytí uhodnuté karty v Riziku (bez zásahu do state.js)
 let slotWinCardRevealSeq = null;
