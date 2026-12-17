@@ -14,6 +14,7 @@ export const state = {
     selectedAvatar: '😎',
     profileSelectedAvatar: '😎',
     isActionLocked: false,
+    pendingLeavePromise: null,
     fixedTablesMap: {},
     countdownInterval: null,
     adminActiveTab: 'users',
@@ -24,6 +25,9 @@ export const state = {
     slotAudioCtx: null,
     isSlotAnimating: false,
     lastRenderedSlotSpinId: null,
+    lastRenderedGambleSeq: null,
+    slotLostCardUntil: 0,
+    slotLostCardTimer: null,
     slotAnimTimers: []
 };
 
@@ -69,21 +73,32 @@ export const FIXED_TABLES_CONFIG = [
     }
 ];
 
-export const SLOT_BETS = [2, 4, 10, 20, 50];
+export const SLOT_BETS = [2, 5];
 
 export const SLOT_SYMBOLS = [
-    { id: 'cherry', name: 'Třešně',    icon: '🍒',       baseWin: 5,   rtpShare: 0.24, fillerWeight: 24 },
-    { id: 'lemon',  name: 'Citrony',   icon: '🍋',       baseWin: 10,  rtpShare: 0.19, fillerWeight: 20 },
-    { id: 'orange', name: 'Pomeranče', icon: '🍊',       baseWin: 20,  rtpShare: 0.15, fillerWeight: 16 },
-    { id: 'plum',   name: 'Švestky',   icon: 'PLUM_SVG', baseWin: 30,  rtpShare: 0.11, fillerWeight: 13 },
-    { id: 'bell',   name: 'Zvonky',    icon: '🔔',       baseWin: 40,  rtpShare: 0.09, fillerWeight: 10 },
-    { id: 'grape',  name: 'Hrozny',    icon: '🍇',       baseWin: 50,  rtpShare: 0.07, fillerWeight: 8  },
-    { id: 'seven',  name: 'Sedmičky',  icon: '7️⃣',       baseWin: 80,  rtpShare: 0.06, fillerWeight: 5  },
-    { id: 'melon',  name: 'Melouny',   icon: '🍉',       baseWin: 150, rtpShare: 0.05, fillerWeight: 3  },
-    { id: 'star',   name: 'Hvězdy',    icon: '⭐',       baseWin: 500, rtpShare: 0.04, fillerWeight: 1  }
+    { id: 'cherry', name: 'Třešně',    icon: '🍒',       baseWin: 5,   win5: 10,   rtpShare: 0.24, fillerWeight: 24 },
+    { id: 'lemon',  name: 'Citrony',   icon: '🍋',       baseWin: 10,  win5: 20,   rtpShare: 0.19, fillerWeight: 20 },
+    { id: 'orange', name: 'Pomeranče', icon: '🍊',       baseWin: 20,  win5: 40,   rtpShare: 0.15, fillerWeight: 16 },
+    { id: 'plum',   name: 'Švestky',   icon: 'PLUM_SVG', baseWin: 30,  win5: 60,   rtpShare: 0.11, fillerWeight: 13 },
+    { id: 'bell',   name: 'Zvonky',    icon: '🔔',       baseWin: 40,  win5: 80,   rtpShare: 0.09, fillerWeight: 10 },
+    { id: 'grape',  name: 'Hrozny',    icon: '🍇',       baseWin: 50,  win5: 100,  rtpShare: 0.07, fillerWeight: 8  },
+    { id: 'seven',  name: 'Sedmičky',  icon: '7️⃣',       baseWin: 80,  win5: 160,  rtpShare: 0.06, fillerWeight: 5  },
+    { id: 'melon',  name: 'Melouny',   icon: '🍉',       baseWin: 150, win5: 300,  rtpShare: 0.05, fillerWeight: 3  },
+    { id: 'star',   name: 'Hvězdy',    icon: '⭐',       baseWin: 500, win5: 1000, rtpShare: 0.04, fillerWeight: 1  }
 ];
 
 export const SLOT_SYMBOL_MAP = Object.fromEntries(SLOT_SYMBOLS.map(s => [s.id, s]));
+
+export function normalizeSlotBet(bet) {
+    return Number(bet) === 5 ? 5 : 2;
+}
+
+export function getSlotSymbolPayout(symbolId, bet = 2) {
+    const safeBet = normalizeSlotBet(bet);
+    const sym = SLOT_SYMBOL_MAP[symbolId];
+    if (!sym) return safeBet === 5 ? 10 : 5;
+    return safeBet === 5 ? sym.win5 : sym.baseWin;
+}
 
 // 5 linií: [válec, řádek] — 3 rovně + 2 šikmo
 export const SLOT_PAYLINES = [
@@ -133,12 +148,13 @@ export function deserializeSlotGrid(rawGrid) {
 export function createDefaultSlotState(bet = 2) {
     return {
         spinId: 0,
+        gambleSeq: 0,
         grid: serializeSlotGrid(DEFAULT_SLOT_GRID),
         lockedReels: [],
         lockLineIndex: null,
         lockSymbolId: null,
         lastSpinLockedReels: [],
-        bet,
+        bet: normalizeSlotBet(bet),
         pendingWin: 0,
         winLines: [],
         gambleActive: false,
