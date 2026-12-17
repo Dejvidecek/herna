@@ -9,6 +9,8 @@ export async function ensureFixedTablesExist() {
             const snap = await getDoc(roomDoc(cfg.id));
             if (!snap.exists()) {
                 await setDoc(roomDoc(cfg.id), createDefaultTableData(cfg), { merge: true });
+            } else if (cfg.id === 'table_kostky' && snap.data()?.name !== cfg.name) {
+                await setDoc(roomDoc(cfg.id), { name: cfg.name }, { merge: true });
             }
         } catch (err) {
             console.error(`Chyba inicializace stolu ${cfg.id}:`, err);
@@ -171,10 +173,12 @@ export function renderFixedTables() {
             `;
         }
 
-        // Standardní multiplayerové stoly (Kostky, Macháček)
+        // Standardní multiplayerové stoly (Farkle, Macháček)
+        const isFarkle = cfg.gameType === 'kostky';
         const isPlaying = room?.status === 'playing';
         const isFull = playersCount >= 6;
-        const canAfford = (state.userProfile?.credits || 0) >= bet;
+        const minBet = isFarkle ? 2 : bet;
+        const canAfford = (state.userProfile?.credits || 0) >= minBet;
 
         const statusBadge = isPlaying
             ? `<span class="px-2.5 py-0.5 text-[11px] font-bold uppercase rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40">Probíhá hra</span>`
@@ -208,9 +212,9 @@ export function renderFixedTables() {
                     <div class="flex flex-wrap items-center gap-3 pt-1 text-xs text-slate-300">
                         <span>👥 Hráči: <strong class="text-white">${playersCount}/6</strong></span>
                         <span>👀 Diváci: <strong class="text-white">${specsCount}</strong></span>
-                        <span>🪙 Sázka: <strong class="text-amber-400">${bet}</strong></span>
+                        <span>🪙 Sázka: <strong class="text-amber-400">${isFarkle ? '2–20 (vlastní)' : bet}</strong></span>
                     </div>
-                    ${!canAfford && !isPlaying ? `<p class="text-[11px] text-rose-300">Nemáš dost kreditů (${bet} 🪙) — vstoupíš jako divák.</p>` : ''}
+                    ${!canAfford && !isPlaying ? `<p class="text-[11px] text-rose-300">Nemáš dost kreditů (${minBet} 🪙) — vstoupíš jako divák.</p>` : ''}
                 </div>
 
                 <button onclick="joinFixedTable('${cfg.id}')"
