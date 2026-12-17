@@ -3,6 +3,7 @@ import {
     runTransaction,
     onSnapshot,
     roomDoc,
+    userDoc,
     readRoom,
     readUser,
     writeRoomUpdate,
@@ -12,7 +13,9 @@ import {
     state,
     FIXED_TABLES_CONFIG,
     createDefaultSlotState,
-    createDefaultTableData
+    createDefaultTableData,
+    normalizeSlotBet,
+    serializeSlotGrid
 } from './state.js';
 import { escapeHtml, showToast } from './utils.js';
 import { ensureFixedTablesExist } from './lobby.js';
@@ -21,6 +24,79 @@ import { renderMachacekTable } from './games/machacek.js';
 import { openSlotView, clearSlotAnimTimers } from './games/automat.js';
 
 export async function removePlayerFromTableById(tableId, targetUid, reasonMessage = null) {
+    // Atomická transakce pro Výherní automat (zabrání souběhu při rychlém odchodu a návratu)
+    if (tableId === 'table_automat') {
+        await runTransaction(db, async (tx) => {
+            const ref = roomDoc('table_automat');
+            const snap = await tx.get(ref);
+            if (!snap.exists()) return;
+            const room = snap.data();
+
+            const wasPlayer = (room.players || []).some(p => p.uid === targetUid);
+            const wasSpec = (room.spectators || []).some(s => s.uid === targetUid);
+            if (!wasPlayer && !wasSpec) return;
+
+            const removedEntry = (room.players || []).find(p => p.uid === targetUid)
+                || (room.spectators || []).find(s => s.uid === targetUid);
+
+            const players = (room.players || []).filter(p => p.uid !== targetUid);
+            const spectators = (room.spectators || []).filter(s => s.uid !== targetUid);
+            const newHost = players.length > 0
+                ? (players.some(p => p.uid === room.hostUid) ? room.hostUid : players[0].uid)
+                : null;
+
+            const chat = [...(room.chat || []).slice(-38), {
+                sender: 'Systém',
+                text: reasonMessage || `${removedEntry?.nickname || 'Hráč'} opustil místnost.`,
+                time: Date.now(),
+                system: true
+            }];
+
+            const slot = room.slotState || createDefaultSlotState(normalizeSlotBet(room.bet));
+            const updatePayload = {
+                players,
+                spectators,
+                hostUid: newHost,
+                chat
+            };
+
+            if (wasPlayer) {
+                const uncollectedWin = slot.pendingWin || 0;
+                if (uncollectedWin > 0) {
+                    const uRef = userDoc(targetUid);
+                    const uSnap = await tx.get(uRef);
+                    if (uSnap.exists()) {
+                        const uData = uSnap.data();
+                        tx.update(uRef, {
+                            credits: (uData.credits || 0) + uncollectedWin,
+                            wins: (uData.wins || 0) + 1
+                        });
+                    }
+                    updatePayload.totalOut = (room.totalOut || 0) + uncollectedWin;
+                }
+                updatePayload.status = 'waiting';
+                updatePayload.slotState = {
+                    ...slot,
+                    grid: serializeSlotGrid(slot.grid),
+                    bet: normalizeSlotBet(slot.bet ?? room.bet),
+                    lockedReels: [],
+                    lockLineIndex: null,
+                    lockSymbolId: null,
+                    pendingWin: 0,
+                    winLines: [],
+                    gambleActive: false,
+                    gambleStreak: 0,
+                    lastGambleCard: null,
+                    statusText: 'Automat je volný — klikni na zelené tlačítko Hrát!',
+                    updatedAt: Date.now()
+                };
+            }
+
+            tx.update(ref, updatePayload);
+        });
+        return;
+    }
+
     const room = await readRoom(tableId);
     if (!room) return;
 
@@ -43,48 +119,6 @@ export async function removePlayerFromTableById(tableId, targetUid, reasonMessag
         time: Date.now(),
         system: true
     }];
-
-    // Speciální ošetření pro Výherní automat (připsání nevyzvednuté výhry + uvolnění)
-    if (room.gameType === 'automat') {
-        const slot = room.slotState || createDefaultSlotState(room.bet || 2);
-        const updatePayload = {
-            players,
-            spectators,
-            hostUid: newHost,
-            chat
-        };
-
-        if (wasPlayer) {
-            const uncollectedWin = slot.pendingWin || 0;
-            if (uncollectedWin > 0) {
-                const uData = await readUser(targetUid);
-                if (uData) {
-                    await writeUserUpdate(targetUid, {
-                        credits: (uData.credits || 0) + uncollectedWin,
-                        wins: (uData.wins || 0) + 1
-                    });
-                }
-                updatePayload.totalOut = (room.totalOut || 0) + uncollectedWin;
-            }
-            updatePayload.status = 'waiting';
-            updatePayload.slotState = {
-                ...slot,
-                lockedReels: [],
-                lockLineIndex: null,
-                lockSymbolId: null,
-                pendingWin: 0,
-                winLines: [],
-                gambleActive: false,
-                gambleStreak: 0,
-                lastGambleCard: null,
-                statusText: 'Automat je volný — klikni na zelené tlačítko Hrát!',
-                updatedAt: Date.now()
-            };
-        }
-
-        await writeRoomUpdate(tableId, updatePayload);
-        return;
-    }
 
     const updatePayload = {
         players,
@@ -208,13 +242,16 @@ export async function joinFixedTable(tableId) {
     state.isActionLocked = true;
 
     try {
+        // Počkáme, až se případný předchozí odchod ze stolu bezpečně dopíše do Firestore
+        if (state.pendingLeavePromise) {
+            try { await state.pendingLeavePromise; } catch (_) {}
+        }
+
         await ensureFixedTablesExist();
 
-        // Sdílený Výherní automat — transakční obsazení (max 1 hráč, ostatní diváci)
+        // Sdílený Výherní automat — z lobby vstoupíme k automatu jako divák;
+        // místo u automatu si hráč obsadí až dole zeleným tlačítkem „Hrát“ pod válci
         if (tableId === 'table_automat') {
-            let joinedAsPlayer = false;
-            let machineWasBusy = false;
-
             await runTransaction(db, async (tx) => {
                 const ref = roomDoc(tableId);
                 const snap = await tx.get(ref);
@@ -225,18 +262,13 @@ export async function joinFixedTable(tableId) {
                 let players = (room.players || []).filter(p => p.uid !== state.currentUser.uid);
                 let spectators = (room.spectators || []).filter(s => s.uid !== state.currentUser.uid);
 
-                const canAfford = (state.userProfile.credits || 0) >= 2;
-                const isFree = players.length === 0;
-                machineWasBusy = !isFree && !alreadyPlayer;
-                joinedAsPlayer = alreadyPlayer || (isFree && canAfford);
-
                 const entry = {
                     uid: state.currentUser.uid,
                     nickname: state.userProfile.nickname,
                     avatar: state.userProfile.avatar || '😎'
                 };
 
-                if (joinedAsPlayer) {
+                if (alreadyPlayer) {
                     players = [entry];
                 } else {
                     spectators.push(entry);
@@ -244,36 +276,28 @@ export async function joinFixedTable(tableId) {
 
                 const chat = [...(room.chat || []).slice(-39), {
                     sender: 'Systém',
-                    text: `${state.userProfile.nickname} vstoupil k automatu jako ${joinedAsPlayer ? 'Hráč' : 'Divák'}.`,
+                    text: `${state.userProfile.nickname} vstoupil k automatu${alreadyPlayer ? '.' : ' jako Divák.'}`,
                     time: Date.now(),
                     system: true
                 }];
 
-                const slot = room.slotState || createDefaultSlotState(room.bet || 2);
-                const nextSlotState = joinedAsPlayer && !alreadyPlayer
-                    ? {
-                        ...slot,
-                        statusText: `${state.userProfile.nickname} sedí u automatu. Zvol sázku a roztoč válce!`,
-                        updatedAt: Date.now()
-                    }
-                    : slot;
+                const slot = room.slotState || createDefaultSlotState(normalizeSlotBet(room.bet));
 
                 tx.set(ref, {
                     ...room,
+                    bet: normalizeSlotBet(room.bet),
                     players,
                     spectators,
                     hostUid: players[0]?.uid || null,
                     status: players.length > 0 ? 'playing' : 'waiting',
-                    slotState: nextSlotState,
+                    slotState: {
+                        ...slot,
+                        grid: serializeSlotGrid(slot.grid),
+                        bet: normalizeSlotBet(slot.bet ?? room.bet)
+                    },
                     chat
                 });
             });
-
-            if (machineWasBusy) {
-                showToast("U automatu právě někdo hraje — sleduješ živě jako divák.", "gold");
-            } else if (!joinedAsPlayer) {
-                showToast("Nemáš alespoň 2 kredity — sleduješ automat jako divák.", "info");
-            }
 
             openSlotView();
             return;
@@ -434,6 +458,8 @@ export function openRoomView(roomId) {
     document.getElementById('room-view').classList.remove('hidden');
 
     if (state.unsubscribeRoom) state.unsubscribeRoom();
+    let hasSeenSelfInRoom = false;
+
     state.unsubscribeRoom = onSnapshot(roomDoc(roomId), (snap) => {
         if (!snap.exists()) {
             leaveRoomLocal();
@@ -443,7 +469,10 @@ export function openRoomView(roomId) {
         const inRoom = (data.players || []).some(p => p.uid === state.currentUser?.uid)
             || (data.spectators || []).some(s => s.uid === state.currentUser?.uid);
 
-        if (!inRoom) {
+        if (inRoom) {
+            hasSeenSelfInRoom = true;
+        } else {
+            if (!hasSeenSelfInRoom && snap.metadata.fromCache) return;
             leaveRoomLocal();
             showToast("Byl jsi odebrán ze stolu (vyhození nebo reset správcem).", "info");
             return;
@@ -464,6 +493,8 @@ export function leaveRoomLocal() {
     clearSlotAnimTimers();
     state.isSlotAnimating = false;
     state.lastRenderedSlotSpinId = null;
+    state.lastRenderedGambleSeq = null;
+    state.slotLostCardUntil = 0;
     state.currentRoomId = null;
     state.currentRoomData = null;
     document.getElementById('room-view').classList.add('hidden');
@@ -477,12 +508,20 @@ export async function leaveRoom() {
         return;
     }
     const rId = state.currentRoomId;
+    const myUid = state.currentUser.uid;
+    const myNick = state.userProfile?.nickname || 'Hráč';
     leaveRoomLocal();
 
+    const leavePromise = removePlayerFromTableById(rId, myUid, `${myNick} opustil stůl.`);
+    state.pendingLeavePromise = leavePromise;
     try {
-        await removePlayerFromTableById(rId, state.currentUser.uid, `${state.userProfile?.nickname || 'Hráč'} opustil stůl.`);
+        await leavePromise;
     } catch (err) {
         console.error("Chyba při opuštění stolu:", err);
+    } finally {
+        if (state.pendingLeavePromise === leavePromise) {
+            state.pendingLeavePromise = null;
+        }
     }
 }
 
