@@ -3,6 +3,7 @@ import {
     runTransaction,
     onSnapshot,
     roomDoc,
+    userDoc,
     readUser,
     writeRoomUpdate,
     writeUserUpdate
@@ -13,6 +14,8 @@ import {
     SLOT_SYMBOLS,
     SLOT_SYMBOL_MAP,
     SLOT_PAYLINES,
+    normalizeSlotBet,
+    getSlotSymbolPayout,
     createDefaultSlotState,
     serializeSlotGrid,
     deserializeSlotGrid
@@ -20,9 +23,18 @@ import {
 import { escapeHtml, showToast } from '../utils.js';
 import { leaveRoomLocal } from '../room.js';
 
+function clearSlotLostCardTimer() {
+    if (state.slotLostCardTimer) {
+        clearTimeout(state.slotLostCardTimer);
+        state.slotLostCardTimer = null;
+    }
+    state.slotLostCardUntil = 0;
+}
+
 export function clearSlotAnimTimers() {
     state.slotAnimTimers.forEach(t => clearTimeout(t));
     state.slotAnimTimers = [];
+    clearSlotLostCardTimer();
 }
 
 function renderSlotSymbolMarkup(symbolId, sizeClass = 'text-4xl sm:text-5xl') {
@@ -85,18 +97,17 @@ window.toggleSlotSound = toggleSlotSound;
 
 // Vyhodnocení všech 5 linií (3 stejné symboly v řadě rovně i šikmo)
 function evaluateSlotGridWins(grid, bet) {
-    const mult = (bet || 2) / 2;
+    const safeBet = normalizeSlotBet(bet);
     const wins = [];
     for (const line of SLOT_PAYLINES) {
         const s0 = grid[line.cells[0][0]][line.cells[0][1]];
         const s1 = grid[line.cells[1][0]][line.cells[1][1]];
         const s2 = grid[line.cells[2][0]][line.cells[2][1]];
         if (s0 && s0 === s1 && s1 === s2) {
-            const sym = SLOT_SYMBOL_MAP[s0];
             wins.push({
                 lineIndex: line.index,
                 symbolId: s0,
-                payout: Math.round((sym?.baseWin || 5) * mult)
+                payout: getSlotSymbolPayout(s0, safeBet)
             });
         }
     }
@@ -202,13 +213,14 @@ function buildSingleWinGrid(targetSymbolId) {
 }
 
 function generateStatelessNormalSpin(rtpPercent, bet) {
+    const safeBet = normalizeSlotBet(bet);
     const R = Math.max(10, Math.min(200, Number(rtpPercent) || 80)) / 100;
     const roll = Math.random();
     let cumulative = 0;
     let chosenWinSymbol = null;
 
     for (const sym of SLOT_SYMBOLS) {
-        const payoutMult = sym.baseWin / 2;
+        const payoutMult = getSlotSymbolPayout(sym.id, safeBet) / safeBet;
         const prob = (R * sym.rtpShare) / payoutMult;
         cumulative += prob;
         if (roll < cumulative) {
@@ -218,7 +230,7 @@ function generateStatelessNormalSpin(rtpPercent, bet) {
     }
 
     const grid = chosenWinSymbol ? buildSingleWinGrid(chosenWinSymbol) : buildNonWinningGrid();
-    const winLines = evaluateSlotGridWins(grid, bet);
+    const winLines = evaluateSlotGridWins(grid, safeBet);
     const totalWin = winLines.reduce((acc, w) => acc + w.payout, 0);
     const lockInfo = winLines.length === 0 ? findBestTwoSymbolLock(grid) : null;
 
@@ -226,14 +238,14 @@ function generateStatelessNormalSpin(rtpPercent, bet) {
 }
 
 function generateStatelessRespin(currentGrid, lockedReels, lockLineIndex, lockSymbolId, rtpPercent, bet) {
+    const safeBet = normalizeSlotBet(bet);
     const R = Math.max(10, Math.min(200, Number(rtpPercent) || 80)) / 100;
     const freeReel = [0, 1, 2].find(r => !lockedReels.includes(r));
     const line = SLOT_PAYLINES[lockLineIndex] || SLOT_PAYLINES[1];
     const targetCell = line.cells.find(([c]) => c === freeReel) || [freeReel, 1];
     const targetRow = targetCell[1];
-    const targetSym = SLOT_SYMBOL_MAP[lockSymbolId] || SLOT_SYMBOLS[0];
 
-    const payoutMult = targetSym.baseWin / 2;
+    const payoutMult = getSlotSymbolPayout(lockSymbolId, safeBet) / safeBet;
     const pHit = Math.min(0.92, R / payoutMult);
     const didHit = Math.random() < pHit;
 
@@ -251,7 +263,7 @@ function generateStatelessRespin(currentGrid, lockedReels, lockLineIndex, lockSy
                 usedInCol.add(s);
                 testGrid[freeReel][row] = s;
             }
-            const wins = evaluateSlotGridWins(testGrid, bet);
+            const wins = evaluateSlotGridWins(testGrid, safeBet);
             if (wins.length === 1 && wins[0].lineIndex === lockLineIndex) {
                 nextGrid = testGrid;
                 built = true;
@@ -271,7 +283,7 @@ function generateStatelessRespin(currentGrid, lockedReels, lockLineIndex, lockSy
                 usedInCol.add(s);
                 testGrid[freeReel][row] = s;
             }
-            if (evaluateSlotGridWins(testGrid, bet).length === 0) {
+            if (evaluateSlotGridWins(testGrid, safeBet).length === 0) {
                 nextGrid = testGrid;
                 built = true;
                 break;
@@ -293,7 +305,7 @@ function generateStatelessRespin(currentGrid, lockedReels, lockLineIndex, lockSy
         }
     }
 
-    const winLines = evaluateSlotGridWins(nextGrid, bet);
+    const winLines = evaluateSlotGridWins(nextGrid, safeBet);
     const totalWin = winLines.reduce((acc, w) => acc + w.payout, 0);
     return { grid: nextGrid, winLines, totalWin, lockInfo: null };
 }
@@ -301,6 +313,7 @@ function generateStatelessRespin(currentGrid, lockedReels, lockLineIndex, lockSy
 export function openSlotView() {
     state.currentRoomId = 'table_automat';
     state.lastRenderedSlotSpinId = null;
+    state.lastRenderedGambleSeq = null;
     state.isSlotAnimating = false;
     clearSlotAnimTimers();
 
@@ -309,6 +322,8 @@ export function openSlotView() {
     document.getElementById('slot-view').classList.remove('hidden');
 
     if (state.unsubscribeRoom) state.unsubscribeRoom();
+    let hasSeenSelfInRoom = false;
+
     state.unsubscribeRoom = onSnapshot(roomDoc('table_automat'), (snap) => {
         if (!snap.exists()) {
             leaveRoomLocal();
@@ -318,23 +333,48 @@ export function openSlotView() {
         const inRoom = (data.players || []).some(p => p.uid === state.currentUser?.uid)
             || (data.spectators || []).some(s => s.uid === state.currentUser?.uid);
 
-        if (!inRoom) {
+        if (inRoom) {
+            hasSeenSelfInRoom = true;
+        } else {
+            // Ochrana proti zastaralému lokálnímu cache snapshotu těsně po vstupu
+            if (!hasSeenSelfInRoom && snap.metadata.fromCache) {
+                return;
+            }
             leaveRoomLocal();
             showToast("Byl jsi odebrán od automatu (vyhození nebo reset správcem).", "info");
             return;
         }
 
         state.currentRoomData = data;
-        const slot = data.slotState || createDefaultSlotState(data.bet || 2);
+        const slot = data.slotState || createDefaultSlotState(normalizeSlotBet(data.bet));
+
+        // Animace otočení karty v Riziku pouze při novém tipu
+        const nextGambleSeq = slot.gambleSeq || 0;
+        let shouldAnimateCardFlip = false;
+        if (state.lastRenderedGambleSeq === null) {
+            state.lastRenderedGambleSeq = nextGambleSeq;
+        } else if (nextGambleSeq > state.lastRenderedGambleSeq) {
+            state.lastRenderedGambleSeq = nextGambleSeq;
+            shouldAnimateCardFlip = true;
+            if ((slot.pendingWin || 0) <= 0 && slot.lastGambleCard && slot.lastGambleCard.won === false) {
+                if (state.slotLostCardTimer) clearTimeout(state.slotLostCardTimer);
+                state.slotLostCardUntil = Date.now() + 2600;
+                state.slotLostCardTimer = setTimeout(() => {
+                    state.slotLostCardUntil = 0;
+                    state.slotLostCardTimer = null;
+                    renderSlotControls(false);
+                }, 2650);
+            }
+        }
 
         if (state.lastRenderedSlotSpinId === null) {
             state.lastRenderedSlotSpinId = slot.spinId || 0;
-            renderSlotRoomUI();
+            renderSlotRoomUI(false);
         } else if ((slot.spinId || 0) > state.lastRenderedSlotSpinId) {
             state.lastRenderedSlotSpinId = slot.spinId;
             animateSlotSpinSync(data);
         } else {
-            renderSlotRoomUI();
+            renderSlotRoomUI(shouldAnimateCardFlip);
         }
     }, (err) => {
         console.error("Chyba sledování automatu:", err);
@@ -343,17 +383,13 @@ export function openSlotView() {
 
 function animateSlotSpinSync(room) {
     clearSlotAnimTimers();
-    const slot = room.slotState || createDefaultSlotState(room.bet || 2);
+    const slot = room.slotState || createDefaultSlotState(normalizeSlotBet(room.bet));
     const lockedDuringSpin = slot.lastSpinLockedReels || [];
     const isRespin = lockedDuringSpin.length === 2;
 
     state.isSlotAnimating = true;
     document.getElementById('slot-paylines-svg').innerHTML = '';
-    document.getElementById('slot-gamble-panel').classList.add('hidden');
-    document.getElementById('slot-status-text').textContent = isRespin
-        ? '🔒 Dotáčím 1 zbývající válec...'
-        : '🎰 Válce se točí...';
-    renderSlotControls();
+    renderSlotControls(false);
 
     for (let col = 0; col < 3; col++) {
         const reelEl = document.getElementById(`slot-reel-${col}`);
@@ -389,10 +425,11 @@ function animateSlotSpinSync(room) {
             if (idx === spinningCols.length - 1) {
                 const finishTimer = setTimeout(() => {
                     state.isSlotAnimating = false;
-                    renderSlotRoomUI();
+                    renderSlotRoomUI(false);
                     const finalSlot = state.currentRoomData?.slotState || slot;
+                    const finalBet = normalizeSlotBet(finalSlot.bet ?? room.bet);
                     if ((finalSlot.pendingWin || 0) > 0) {
-                        playSlotWinFanfare(finalSlot.pendingWin >= (finalSlot.bet || 2) * 15);
+                        playSlotWinFanfare(finalSlot.pendingWin >= finalBet * 15);
                     } else if ((finalSlot.lockedReels || []).length === 2) {
                         playSlotTone(440, 0.12, 'triangle', 0.06);
                         playSlotTone(554, 0.14, 'triangle', 0.06, 0.09);
@@ -453,16 +490,33 @@ function renderSlotPaylinesOverlay(winLines, lockedReels, lockLineIndex) {
     svg.innerHTML = '';
 }
 
-export function renderSlotRoomUI() {
+function buildCompactCardHtml(card, animateFlip = false) {
+    if (!card) {
+        return `
+            <div class="w-12 h-16 rounded-xl bg-gradient-to-br from-violet-900 to-slate-900 border-2 border-amber-400/70 flex items-center justify-center shadow-lg select-none shrink-0">
+                <span class="text-xl leading-none">❓</span>
+            </div>
+        `;
+    }
+    const isRed = card.color === 'red';
+    return `
+        <div class="w-12 h-16 rounded-xl bg-slate-50 border-2 ${card.won ? 'border-emerald-400' : 'border-rose-500'} flex flex-col items-center justify-center shadow-lg select-none shrink-0 ${animateFlip ? 'animate-card-flip' : ''}">
+            <span class="text-sm font-black leading-none ${isRed ? 'text-rose-600' : 'text-slate-900'}">${escapeHtml(card.rank)}</span>
+            <span class="text-xl leading-none mt-0.5 ${isRed ? 'text-rose-600' : 'text-slate-900'}">${card.suit}</span>
+        </div>
+    `;
+}
+
+export function renderSlotRoomUI(animateCardFlip = false) {
     const room = state.currentRoomData;
     if (!room || room.id !== 'table_automat' || !state.currentUser) return;
 
-    const slot = room.slotState || createDefaultSlotState(room.bet || 2);
+    const slot = room.slotState || createDefaultSlotState(normalizeSlotBet(room.bet));
     const slotGrid = deserializeSlotGrid(slot.grid);
     const activePlayer = (room.players || [])[0] || null;
     const isActivePlayer = Boolean(activePlayer && activePlayer.uid === state.currentUser.uid);
-    const canAfford = (state.userProfile?.credits || 0) >= 2;
     const activeName = activePlayer ? (state.allUsersMap[activePlayer.uid]?.nickname || activePlayer.nickname) : null;
+    const currentBet = normalizeSlotBet(slot.bet ?? room.bet);
 
     // Horní lišta
     const badge = document.getElementById('slot-current-player-badge');
@@ -487,11 +541,10 @@ export function renderSlotRoomUI() {
         adminClearChatBtn.classList.add('hidden');
     }
 
-    // Přepínací tlačítko: Přesunout se do publika vs Zelené tlačítko Hrát
+    // Horní lišta: tlačítko Přesunout se do publika (zelené Hrát je jen dole pod válci)
     const roleArea = document.getElementById('slot-role-action-area');
     const specBanner = document.getElementById('slot-spectator-banner');
     const specBannerText = document.getElementById('slot-spectator-banner-text');
-    const bannerPlayArea = document.getElementById('slot-banner-play-area');
 
     if (isActivePlayer) {
         roleArea.innerHTML = `
@@ -502,23 +555,19 @@ export function renderSlotRoomUI() {
         `;
         specBanner.classList.add('hidden');
     } else if (!activePlayer) {
-        const greenPlayBtn = canAfford
-            ? `<button type="button" onclick="takeSlotSeat()" class="px-5 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-emerald-500 hover:from-emerald-500 hover:to-emerald-400 text-white text-xs sm:text-sm font-black shadow-lg shadow-emerald-950/60 transition active:scale-95">🎰 Hrát</button>`
-            : `<button type="button" disabled class="px-3.5 py-2 rounded-xl bg-slate-800 text-slate-500 text-xs font-bold cursor-not-allowed">🔒 Potřebuješ alespoň 2 🪙</button>`;
-        roleArea.innerHTML = greenPlayBtn;
+        const canAfford = (state.userProfile?.credits || 0) >= 2;
+        roleArea.innerHTML = '';
         specBanner.classList.remove('hidden');
         specBannerText.innerHTML = canAfford
-            ? '<strong>Automat je volný!</strong> Klikni na zelené tlačítko <strong>Hrát</strong> a buď první, kdo si sedne.'
+            ? '<strong>Automat je volný!</strong> Klikni dole pod válci na zelené tlačítko <strong>Hrát</strong>.'
             : 'Automat je volný, ale potřebuješ alespoň <strong>2 kredity</strong>. Počkej na zítřejší denní odměnu.';
-        bannerPlayArea.innerHTML = greenPlayBtn;
     } else {
         roleArea.innerHTML = '';
         specBanner.classList.remove('hidden');
-        specBannerText.innerHTML = `<strong>Sleduješ hru hráče ${escapeHtml(activeName)}.</strong> Jakmile se uvolní místo, objeví se zelené tlačítko <strong>Hrát</strong>.`;
-        bannerPlayArea.innerHTML = '';
+        specBannerText.innerHTML = `<strong>Sleduješ hru hráče ${escapeHtml(activeName)}.</strong> Jakmile se uvolní místo, objeví se pod válci zelené tlačítko <strong>Hrát</strong>.`;
     }
 
-    // Válce + zámky + výherní čáry (mimo probíhající animaci)
+    // Válce + zvýraznění výherních čar
     if (!state.isSlotAnimating) {
         const highlightCells = new Set();
         if (Array.isArray(slot.winLines) && slot.winLines.length > 0) {
@@ -539,35 +588,25 @@ export function renderSlotRoomUI() {
             renderSingleSlotReel(col, slotGrid[col], highlightCells, false);
         }
         renderSlotPaylinesOverlay(slot.winLines, slot.lockedReels, slot.lockLineIndex);
-        document.getElementById('slot-status-text').textContent = slot.statusText || 'Zvol sázku a roztoč válce!';
     }
 
-    // Štítky zamčení nad válci
+    // Barevné zvýraznění orámování zamčených válců (bez textů nad válci)
     const locked = slot.lockedReels || [];
     const hasLock = locked.length === 2;
-    const lockSym = slot.lockSymbolId ? SLOT_SYMBOL_MAP[slot.lockSymbolId] : null;
     for (let col = 0; col < 3; col++) {
-        const lbl = document.getElementById(`slot-reel-lock-${col}`);
         const wrap = document.getElementById(`slot-reel-wrap-${col}`);
-        if (!lbl || !wrap) continue;
+        if (!wrap) continue;
         if (hasLock && locked.includes(col)) {
-            lbl.className = 'text-center text-[11px] font-extrabold uppercase tracking-wider py-1 rounded-lg bg-violet-600/35 border border-violet-400 text-violet-200 transition shadow';
-            lbl.textContent = '🔒 ZAMČENO';
             wrap.className = 'reel-window reel-window-inner rounded-xl border-2 border-violet-400 h-[252px] sm:h-[300px] transition shadow-lg shadow-violet-950/60';
         } else if (hasLock) {
-            lbl.className = 'text-center text-[11px] font-extrabold uppercase tracking-wider py-1 rounded-lg bg-amber-500/25 border border-amber-400 text-amber-200 animate-pulse transition';
-            lbl.textContent = `🎯 Šance na ${lockSym?.name || 'výhru'}`;
             wrap.className = 'reel-window reel-window-inner rounded-xl border-2 border-amber-400 h-[252px] sm:h-[300px] transition';
         } else {
-            lbl.className = 'text-center text-[11px] font-extrabold uppercase tracking-wider py-1 rounded-lg bg-slate-900/70 border border-slate-800 text-slate-500 transition';
-            lbl.textContent = `Válec ${col + 1}`;
             wrap.className = 'reel-window reel-window-inner rounded-xl border-2 border-slate-700 h-[252px] sm:h-[300px] transition';
         }
     }
 
-    renderSlotGamblePanel(slot, isActivePlayer);
-    renderSlotControls();
-    renderSlotPaytable(slot.bet || room.bet || 2, slot.winLines || [], slot.lockSymbolId);
+    renderSlotControls(animateCardFlip);
+    renderSlotPaytable(currentBet, slot.winLines || [], slot.lockSymbolId);
 
     // Pravý panel: Hráč u automatu + Publikum
     const activeBox = document.getElementById('slot-active-player-box');
@@ -645,122 +684,29 @@ export function renderSlotRoomUI() {
     chatBox.scrollTop = chatBox.scrollHeight;
 }
 
-function renderSlotGamblePanel(slot, isActivePlayer) {
-    const panel = document.getElementById('slot-gamble-panel');
-    const stage = document.getElementById('slot-gamble-stage');
-    const pending = slot.pendingWin || 0;
-
-    if (state.isSlotAnimating || (pending <= 0 && !slot.lastGambleCard)) {
-        panel.classList.add('hidden');
-        return;
-    }
-
-    if (pending <= 0 && slot.lastGambleCard && slot.lastGambleCard.won === false) {
-        panel.classList.remove('hidden');
-        stage.classList.remove('hidden');
-        document.getElementById('slot-gamble-current').textContent = '0';
-        document.getElementById('slot-gamble-next').textContent = '0';
-        document.getElementById('slot-gamble-main-actions').classList.add('hidden');
-        document.getElementById('slot-gamble-guess-buttons').classList.add('hidden');
-        document.getElementById('slot-gamble-prompt').textContent = '❌ Vedle! Aktuální výhra z rizika propadla.';
-        renderSlotGambleCard(slot.lastGambleCard);
-        renderSlotGambleHistory(slot.gambleHistory || []);
-        return;
-    }
-
-    panel.classList.remove('hidden');
-    document.getElementById('slot-gamble-current').textContent = pending;
-    document.getElementById('slot-gamble-next').textContent = pending * 2;
-    document.getElementById('slot-collect-btn-amount').textContent = pending;
-    document.getElementById('slot-double-btn-amount').textContent = pending * 2;
-
-    const streakEl = document.getElementById('slot-gamble-streak');
-    if ((slot.gambleStreak || 0) > 0) {
-        streakEl.classList.remove('hidden');
-        streakEl.textContent = `Série: ${slot.gambleStreak}×`;
-    } else {
-        streakEl.classList.add('hidden');
-    }
-
-    const mainActions = document.getElementById('slot-gamble-main-actions');
-    const guessBtns = document.getElementById('slot-gamble-guess-buttons');
-    mainActions.classList.remove('hidden');
-    guessBtns.classList.remove('hidden');
-
-    document.getElementById('slot-collect-btn').disabled = !isActivePlayer;
-    document.getElementById('slot-double-btn').disabled = !isActivePlayer || Boolean(slot.gambleActive);
-    document.getElementById('slot-guess-red-btn').disabled = !isActivePlayer;
-    document.getElementById('slot-guess-black-btn').disabled = !isActivePlayer;
-
-    if (slot.gambleActive) {
-        stage.classList.remove('hidden');
-        document.getElementById('slot-gamble-prompt').textContent = isActivePlayer
-            ? 'Tipni barvu další karty (Červená / Černá):'
-            : 'Hráč právě tipuje barvu karty v Riziku 2×...';
-        renderSlotGambleCard(slot.lastGambleCard);
-        renderSlotGambleHistory(slot.gambleHistory || []);
-    } else {
-        stage.classList.add('hidden');
-    }
-}
-
-function renderSlotGambleCard(card) {
-    const el = document.getElementById('slot-gamble-card');
-    if (!el) return;
-    if (!card) {
-        el.className = 'w-20 h-28 rounded-xl bg-gradient-to-br from-violet-900 to-slate-900 border-2 border-amber-400/60 flex flex-col items-center justify-center shadow-xl select-none';
-        el.innerHTML = '<span class="text-3xl">❓</span><span class="text-[10px] uppercase tracking-wider text-amber-300 font-bold mt-1">Karta</span>';
-        return;
-    }
-    const isRed = card.color === 'red';
-    el.className = `w-20 h-28 rounded-xl bg-slate-50 border-2 ${card.won ? 'border-emerald-400' : 'border-rose-500'} flex flex-col items-center justify-center shadow-xl select-none animate-card-flip`;
-    el.innerHTML = `
-        <span class="text-2xl font-black ${isRed ? 'text-rose-600' : 'text-slate-900'}">${escapeHtml(card.rank)}</span>
-        <span class="text-3xl leading-none ${isRed ? 'text-rose-600' : 'text-slate-900'}">${card.suit}</span>
-    `;
-}
-
-function renderSlotGambleHistory(history) {
-    const box = document.getElementById('slot-gamble-history');
-    if (!box) return;
-    if (!history || history.length === 0) {
-        box.innerHTML = '<span class="text-[11px] text-slate-600">—</span>';
-        return;
-    }
-    box.innerHTML = history.slice(-6).map(c =>
-        c === 'red'
-            ? '<span class="w-4 h-4 rounded-full bg-rose-600 border border-rose-300 inline-block" title="Červená"></span>'
-            : '<span class="w-4 h-4 rounded-full bg-slate-800 border border-slate-400 inline-block" title="Černá"></span>'
-    ).join('');
-}
-
-function renderSlotControls() {
+function renderSlotControls(animateCardFlip = false) {
     const room = state.currentRoomData;
     if (!room || room.id !== 'table_automat' || !state.currentUser) return;
-    const slot = room.slotState || createDefaultSlotState(room.bet || 2);
+    const slot = room.slotState || createDefaultSlotState(normalizeSlotBet(room.bet));
     const activePlayer = (room.players || [])[0] || null;
     const isActivePlayer = Boolean(activePlayer && activePlayer.uid === state.currentUser.uid);
 
-    const bet = slot.bet || room.bet || 2;
-    const mult = bet / 2;
+    const bet = normalizeSlotBet(slot.bet ?? room.bet);
     const hasLock = (slot.lockedReels || []).length === 2;
-    const hasPendingWin = (slot.pendingWin || 0) > 0;
+    const pendingWin = slot.pendingWin || 0;
+    const hasPendingWin = pendingWin > 0;
     const myCredits = state.userProfile?.credits || 0;
+    const showLostCard = !hasPendingWin && !state.isSlotAnimating
+        && Boolean(slot.lastGambleCard && slot.lastGambleCard.won === false && Date.now() < state.slotLostCardUntil);
 
-    document.getElementById('slot-multiplier-badge').textContent = `Sázka ${bet} 🪙 (${mult}×)`;
-
+    // Tlačítka sázky (jen 2 a 5 kreditů; zamčeno bez extra textu při zamčených válcích)
     const betBtnsBox = document.getElementById('slot-bet-buttons');
-    const betLabel = document.getElementById('slot-bet-label');
-    betLabel.textContent = hasLock
-        ? `Sázka zamčena na ${bet} 🪙 pro dotočení 1 válce`
-        : 'Výše sázky (min. 2 kredity)';
-
     betBtnsBox.innerHTML = SLOT_BETS.map(b => {
         const disabled = !isActivePlayer || state.isSlotAnimating || hasLock || hasPendingWin;
         const active = b === bet;
         return `
             <button type="button" onclick="changeSlotBet(${b})" ${disabled ? 'disabled' : ''}
-                class="px-3 py-2 rounded-xl text-xs sm:text-sm font-extrabold border transition ${active
+                class="px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold border transition ${active
                     ? 'bg-amber-500/25 border-amber-400 text-amber-200 shadow'
                     : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'} disabled:opacity-45 disabled:cursor-not-allowed">
                 ${b} 🪙
@@ -768,6 +714,7 @@ function renderSlotControls() {
         `;
     }).join('');
 
+    // Tlačítko pro ruční odemčení válců
     const unlockBtn = document.getElementById('slot-unlock-btn');
     if (isActivePlayer && hasLock && !state.isSlotAnimating && !hasPendingWin) {
         unlockBtn.classList.remove('hidden');
@@ -775,35 +722,81 @@ function renderSlotControls() {
         unlockBtn.classList.add('hidden');
     }
 
-    const spinBtn = document.getElementById('slot-spin-btn');
-    if (!isActivePlayer) {
-        spinBtn.disabled = true;
-        spinBtn.innerHTML = activePlayer ? '👀 Sleduješ hru' : '👆 Klikni nahoře na Hrát';
-    } else if (hasPendingWin) {
-        spinBtn.disabled = true;
-        spinBtn.innerHTML = '⬆️ Vezmi nebo zdvoj výhru';
-    } else if (myCredits < bet) {
-        spinBtn.disabled = true;
-        spinBtn.innerHTML = `🔒 Málo kreditů (${bet} 🪙)`;
-    } else {
-        spinBtn.disabled = state.isSlotAnimating;
-        if (hasLock) {
-            const sym = SLOT_SYMBOL_MAP[slot.lockSymbolId];
-            spinBtn.innerHTML = `🔒 DOTOČIT 1 VÁLEC (${bet} 🪙)${sym ? `<span class="block text-[11px] font-bold opacity-80">Šance na 3× ${sym.name}</span>` : ''}`;
-        } else {
-            spinBtn.innerHTML = `🎰 ROZTOČIT (${bet} 🪙)`;
-        }
+    // Pravá akční část pod válci
+    const actionPanel = document.getElementById('slot-action-panel');
+    if (!actionPanel) return;
+
+    // 1) Aktivní výhra → místo tlačítka Roztočit zobrazíme Červená, Černá, otočená karta a Do kreditu
+    if (hasPendingWin && !state.isSlotAnimating) {
+        const disabledAttr = !isActivePlayer ? 'disabled' : '';
+        actionPanel.innerHTML = `
+            <button type="button" onclick="guessSlotGamble('red')" ${disabledAttr}
+                class="py-3.5 px-4 rounded-xl bg-gradient-to-b from-rose-600 to-rose-700 hover:from-rose-500 hover:to-rose-600 border border-rose-400/60 text-white font-black text-sm shadow-lg transition active:scale-95 disabled:opacity-45 disabled:cursor-not-allowed">
+                ♦️♥ Červená
+            </button>
+            <button type="button" onclick="guessSlotGamble('black')" ${disabledAttr}
+                class="py-3.5 px-4 rounded-xl bg-gradient-to-b from-slate-700 to-slate-900 hover:from-slate-600 hover:to-slate-800 border border-slate-400/50 text-white font-black text-sm shadow-lg transition active:scale-95 disabled:opacity-45 disabled:cursor-not-allowed">
+                ♠️♣ Černá
+            </button>
+            ${buildCompactCardHtml(slot.lastGambleCard, animateCardFlip)}
+            <button type="button" onclick="collectSlotWin()" ${disabledAttr}
+                class="py-3.5 px-4 rounded-xl bg-gradient-to-r from-emerald-600 to-emerald-500 hover:from-emerald-500 hover:to-emerald-400 text-white font-black text-sm shadow-xl transition active:scale-95 disabled:opacity-45 disabled:cursor-not-allowed">
+                💰 Do kreditu (+${pendingWin} 🪙)
+            </button>
+        `;
+        return;
     }
+
+    // 2) Automat je volný a uživatel je divák → zelené tlačítko Hrát přímo pod válci
+    if (!isActivePlayer && !activePlayer) {
+        if (myCredits >= 2) {
+            actionPanel.innerHTML = `
+                <button type="button" onclick="takeSlotSeat()"
+                    class="w-full sm:w-auto min-w-[210px] py-4 px-8 rounded-2xl bg-gradient-to-r from-emerald-600 to-emerald-500 hover:from-emerald-500 hover:to-emerald-400 text-white font-black text-base sm:text-lg tracking-wide shadow-2xl shadow-emerald-950/60 transition transform active:scale-95">
+                    🎰 Hrát
+                </button>
+            `;
+        } else {
+            actionPanel.innerHTML = `
+                <button type="button" disabled
+                    class="w-full sm:w-auto min-w-[210px] py-4 px-7 rounded-2xl bg-slate-800 text-slate-500 font-black text-sm sm:text-base cursor-not-allowed">
+                    🔒 Potřebuješ alespoň 2 🪙
+                </button>
+            `;
+        }
+        return;
+    }
+
+    // 3) Hraje někdo jiný → divák jen sleduje
+    if (!isActivePlayer) {
+        actionPanel.innerHTML = `
+            ${showLostCard ? buildCompactCardHtml(slot.lastGambleCard, animateCardFlip) : ''}
+            <button type="button" disabled
+                class="w-full sm:w-auto min-w-[210px] py-4 px-7 rounded-2xl bg-slate-800 text-slate-400 font-black text-base cursor-not-allowed">
+                👀 Sleduješ hru
+            </button>
+        `;
+        return;
+    }
+
+    // 4) Hráč u automatu → vždy jen tlačítko ROZTOČIT (a po prohře v Riziku na chvíli karta vedle)
+    const spinDisabled = state.isSlotAnimating || myCredits < bet;
+    actionPanel.innerHTML = `
+        ${showLostCard ? buildCompactCardHtml(slot.lastGambleCard, animateCardFlip) : ''}
+        <button type="button" onclick="spinSlot()" ${spinDisabled ? 'disabled' : ''}
+            class="w-full sm:w-auto min-w-[210px] py-4 px-7 rounded-2xl bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-500 hover:from-amber-400 hover:to-amber-400 text-slate-950 font-black text-base sm:text-lg tracking-wide shadow-2xl shadow-amber-900/50 transition transform active:scale-95 disabled:opacity-45 disabled:cursor-not-allowed">
+            🎰 ROZTOČIT
+        </button>
+    `;
 }
 
 function renderSlotPaytable(bet, winLines = [], lockSymbolId = null) {
-    const mult = (bet || 2) / 2;
-    document.getElementById('slot-paytable-bet-tag').textContent = `sázka ${bet} 🪙 (${mult}×)`;
+    const safeBet = normalizeSlotBet(bet);
     const winSymbolIds = new Set(winLines.map(w => w.symbolId));
 
     const list = document.getElementById('slot-paytable-list');
     list.innerHTML = [...SLOT_SYMBOLS].reverse().map(sym => {
-        const payout = Math.round(sym.baseWin * mult);
+        const payout = getSlotSymbolPayout(sym.id, safeBet);
         const isWinner = winSymbolIds.has(sym.id);
         const isLockedTarget = !isWinner && lockSymbolId === sym.id;
         return `
@@ -847,7 +840,7 @@ export async function takeSlotSeat() {
                 nickname: state.userProfile.nickname,
                 avatar: state.userProfile.avatar || '😎'
             }];
-            const slot = room.slotState || createDefaultSlotState(room.bet || 2);
+            const slot = room.slotState || createDefaultSlotState(normalizeSlotBet(room.bet));
             const chat = [...(room.chat || []).slice(-39), {
                 sender: 'Systém',
                 text: `🎰 ${state.userProfile.nickname} si sedl k automatu a začíná hrát!`,
@@ -859,9 +852,11 @@ export async function takeSlotSeat() {
                 spectators,
                 hostUid: state.currentUser.uid,
                 status: 'playing',
+                bet: normalizeSlotBet(room.bet),
                 slotState: {
                     ...slot,
                     grid: serializeSlotGrid(slot.grid),
+                    bet: normalizeSlotBet(slot.bet ?? room.bet),
                     lockedReels: [],
                     lockLineIndex: null,
                     lockSymbolId: null,
@@ -878,6 +873,7 @@ export async function takeSlotSeat() {
         });
 
         if (gotSeat) {
+            clearSlotLostCardTimer();
             showToast("Sedíš u automatu! Můžeš roztočit válce.", "success");
         } else {
             showToast("Někdo byl rychlejší a obsadil automat těsně před tebou!", "info");
@@ -893,62 +889,77 @@ window.takeSlotSeat = takeSlotSeat;
 
 export async function stepDownFromSlot() {
     if (!state.currentUser || !state.userProfile || state.currentRoomId !== 'table_automat' || !state.currentRoomData || state.isActionLocked || state.isSlotAnimating) return;
-    const room = state.currentRoomData;
-    if (!(room.players || []).some(p => p.uid === state.currentUser.uid)) return;
 
     state.isActionLocked = true;
     try {
-        const slot = room.slotState || createDefaultSlotState(room.bet || 2);
-        const uncollected = slot.pendingWin || 0;
-        let nextTotalOut = room.totalOut || 0;
+        let paidOut = 0;
+        await runTransaction(db, async (tx) => {
+            const ref = roomDoc('table_automat');
+            const snap = await tx.get(ref);
+            if (!snap.exists()) return;
+            const room = snap.data();
+            if (!(room.players || []).some(p => p.uid === state.currentUser.uid)) return;
 
-        if (uncollected > 0) {
-            const uData = await readUser(state.currentUser.uid);
-            if (uData) {
-                await writeUserUpdate(state.currentUser.uid, {
-                    credits: (uData.credits || 0) + uncollected,
-                    wins: (uData.wins || 0) + 1
-                });
+            const slot = room.slotState || createDefaultSlotState(normalizeSlotBet(room.bet));
+            const uncollected = slot.pendingWin || 0;
+            let nextTotalOut = room.totalOut || 0;
+
+            if (uncollected > 0) {
+                const uRef = userDoc(state.currentUser.uid);
+                const uSnap = await tx.get(uRef);
+                if (uSnap.exists()) {
+                    const uData = uSnap.data();
+                    tx.update(uRef, {
+                        credits: (uData.credits || 0) + uncollected,
+                        wins: (uData.wins || 0) + 1
+                    });
+                }
+                nextTotalOut += uncollected;
+                paidOut = uncollected;
             }
-            nextTotalOut += uncollected;
-            showToast(`Nevyzvednutá výhra +${uncollected} 🪙 byla připsána na tvůj účet.`, "gold");
+
+            const spectators = (room.spectators || []).filter(s => s.uid !== state.currentUser.uid);
+            spectators.push({
+                uid: state.currentUser.uid,
+                nickname: state.userProfile.nickname,
+                avatar: state.userProfile.avatar || '😎'
+            });
+            const chat = [...(room.chat || []).slice(-39), {
+                sender: 'Systém',
+                text: `${state.userProfile.nickname} se přesunul do publika. Automat je volný!`,
+                time: Date.now(),
+                system: true
+            }];
+
+            tx.update(ref, {
+                players: [],
+                spectators,
+                hostUid: null,
+                status: 'waiting',
+                totalOut: nextTotalOut,
+                slotState: {
+                    ...slot,
+                    grid: serializeSlotGrid(slot.grid),
+                    bet: normalizeSlotBet(slot.bet ?? room.bet),
+                    lockedReels: [],
+                    lockLineIndex: null,
+                    lockSymbolId: null,
+                    pendingWin: 0,
+                    winLines: [],
+                    gambleActive: false,
+                    gambleStreak: 0,
+                    lastGambleCard: null,
+                    statusText: 'Automat je volný — klikni na zelené tlačítko Hrát!',
+                    updatedAt: Date.now()
+                },
+                chat
+            });
+        });
+
+        clearSlotLostCardTimer();
+        if (paidOut > 0) {
+            showToast(`Nevyzvednutá výhra +${paidOut} 🪙 byla připsána na tvůj účet.`, "gold");
         }
-
-        const spectators = (room.spectators || []).filter(s => s.uid !== state.currentUser.uid);
-        spectators.push({
-            uid: state.currentUser.uid,
-            nickname: state.userProfile.nickname,
-            avatar: state.userProfile.avatar || '😎'
-        });
-        const chat = [...(room.chat || []).slice(-39), {
-            sender: 'Systém',
-            text: `${state.userProfile.nickname} se přesunul do publika. Automat je volný!`,
-            time: Date.now(),
-            system: true
-        }];
-
-        await writeRoomUpdate('table_automat', {
-            players: [],
-            spectators,
-            hostUid: null,
-            status: 'waiting',
-            totalOut: nextTotalOut,
-            slotState: {
-                ...slot,
-                grid: serializeSlotGrid(slot.grid),
-                lockedReels: [],
-                lockLineIndex: null,
-                lockSymbolId: null,
-                pendingWin: 0,
-                winLines: [],
-                gambleActive: false,
-                gambleStreak: 0,
-                lastGambleCard: null,
-                statusText: 'Automat je volný — klikni na zelené tlačítko Hrát!',
-                updatedAt: Date.now()
-            },
-            chat
-        });
     } catch (err) {
         console.error("Chyba přesunu do publika:", err);
         showToast("Nepodařilo se přesunout do publika.", "error");
@@ -965,14 +976,15 @@ export async function changeSlotBet(newBet) {
     const slot = room.slotState || createDefaultSlotState(2);
     if ((slot.lockedReels || []).length === 2 || (slot.pendingWin || 0) > 0) return;
 
+    const safeBet = normalizeSlotBet(newBet);
     state.isActionLocked = true;
     try {
         await writeRoomUpdate('table_automat', {
-            bet: Number(newBet),
+            bet: safeBet,
             slotState: {
                 ...slot,
                 grid: serializeSlotGrid(slot.grid),
-                bet: Number(newBet),
+                bet: safeBet,
                 updatedAt: Date.now()
             }
         });
@@ -996,6 +1008,7 @@ export async function unlockSlotReels() {
             slotState: {
                 ...slot,
                 grid: serializeSlotGrid(slot.grid),
+                bet: normalizeSlotBet(slot.bet ?? room.bet),
                 lockedReels: [],
                 lockLineIndex: null,
                 lockSymbolId: null,
@@ -1016,13 +1029,14 @@ export async function spinSlot() {
     const room = state.currentRoomData;
     if (!(room.players || []).some(p => p.uid === state.currentUser.uid)) return;
 
-    const slot = room.slotState || createDefaultSlotState(room.bet || 2);
+    const slot = room.slotState || createDefaultSlotState(normalizeSlotBet(room.bet));
     if ((slot.pendingWin || 0) > 0) {
-        showToast("Nejprve si vyzvedni nebo zdvojnásob aktuální výhru.", "info");
+        showToast("Nejprve si vyber barvu nebo převeď výhru do kreditu.", "info");
         return;
     }
 
-    const bet = slot.bet || room.bet || 2;
+    const bet = normalizeSlotBet(slot.bet ?? room.bet);
+    clearSlotLostCardTimer();
     state.isActionLocked = true;
     try {
         const freshUser = await readUser(state.currentUser.uid);
@@ -1052,15 +1066,11 @@ export async function spinSlot() {
         let statusText;
         if (outcome.totalWin > 0) {
             const winNames = outcome.winLines.map(w => `3× ${SLOT_SYMBOL_MAP[w.symbolId]?.name || ''}`).join(', ');
-            statusText = `🎉 VÝHRA ${outcome.totalWin} 🪙 (${winNames})! Vezmi výhru nebo ji zdvojnásob!`;
+            statusText = `🎉 VÝHRA ${outcome.totalWin} 🪙 (${winNames})!`;
         } else if (nextLocked.length === 2) {
-            const lockSymObj = SLOT_SYMBOL_MAP[nextLockSym];
-            const potentialWin = Math.round((lockSymObj?.baseWin || 5) * (bet / 2));
-            statusText = `🔒 2× ${lockSymObj?.name || ''}! Dva válce se zamkly — dotoč 1 válec o ${potentialWin} 🪙 za ${bet} 🪙!`;
+            statusText = `🔒 Zamčeny 2 válce.`;
         } else {
-            statusText = prevLocked.length === 2
-                ? 'Těsně vedle! Válce se uvolnily — zkus štěstí znovu.'
-                : 'Tentokrát bez výhry. Zkus další otočení!';
+            statusText = 'Tentokrát bez výhry.';
         }
 
         await writeRoomUpdate('table_automat', {
@@ -1068,6 +1078,7 @@ export async function spinSlot() {
             totalIn: (room.totalIn || 0) + bet,
             slotState: {
                 spinId: (slot.spinId || 0) + 1,
+                gambleSeq: slot.gambleSeq || 0,
                 grid: serializeSlotGrid(outcome.grid),
                 lockedReels: nextLocked,
                 lockLineIndex: nextLockLine,
@@ -1119,17 +1130,19 @@ export async function collectSlotWin() {
             system: true
         }];
 
+        clearSlotLostCardTimer();
         await writeRoomUpdate('table_automat', {
             totalOut: (room.totalOut || 0) + winAmount,
             slotState: {
                 ...slot,
                 grid: serializeSlotGrid(slot.grid),
+                bet: normalizeSlotBet(slot.bet ?? room.bet),
                 pendingWin: 0,
                 winLines: [],
                 gambleActive: false,
                 gambleStreak: 0,
                 lastGambleCard: null,
-                statusText: `💰 Připsáno +${winAmount} 🪙 na účet! Připraveno na další otočení.`,
+                statusText: `💰 Připsáno +${winAmount} 🪙 na účet!`,
                 updatedAt: Date.now()
             },
             chat
@@ -1145,40 +1158,13 @@ export async function collectSlotWin() {
 }
 window.collectSlotWin = collectSlotWin;
 
-export async function activateSlotGamble() {
-    if (!state.currentUser || state.currentRoomId !== 'table_automat' || !state.currentRoomData || state.isActionLocked || state.isSlotAnimating) return;
-    const room = state.currentRoomData;
-    if (!(room.players || []).some(p => p.uid === state.currentUser.uid)) return;
-    const slot = room.slotState || createDefaultSlotState(2);
-    if ((slot.pendingWin || 0) <= 0) return;
-
-    state.isActionLocked = true;
-    try {
-        await writeRoomUpdate('table_automat', {
-            slotState: {
-                ...slot,
-                grid: serializeSlotGrid(slot.grid),
-                gambleActive: true,
-                lastGambleCard: null,
-                statusText: `🃏 RIZIKO 2×! ${state.userProfile.nickname} tipuje barvu karty o ${slot.pendingWin * 2} 🪙!`,
-                updatedAt: Date.now()
-            }
-        });
-    } catch (err) {
-        console.error("Chyba spuštění rizika:", err);
-    } finally {
-        state.isActionLocked = false;
-    }
-}
-window.activateSlotGamble = activateSlotGamble;
-
 export async function guessSlotGamble(choice) {
     if (!state.currentUser || state.currentRoomId !== 'table_automat' || !state.currentRoomData || state.isActionLocked || state.isSlotAnimating) return;
     const room = state.currentRoomData;
     if (!(room.players || []).some(p => p.uid === state.currentUser.uid)) return;
     const slot = room.slotState || createDefaultSlotState(2);
     const pending = slot.pendingWin || 0;
-    if (pending <= 0 || !slot.gambleActive) return;
+    if (pending <= 0) return;
 
     state.isActionLocked = true;
     try {
@@ -1194,6 +1180,7 @@ export async function guessSlotGamble(choice) {
         const won = suitPick.color === choice;
         const nextHistory = [...(slot.gambleHistory || []).slice(-5), suitPick.color];
         const cardObj = { suit: suitPick.suit, color: suitPick.color, rank, won };
+        const nextGambleSeq = (slot.gambleSeq || 0) + 1;
 
         if (won) {
             const doubled = pending * 2;
@@ -1201,13 +1188,15 @@ export async function guessSlotGamble(choice) {
             await writeRoomUpdate('table_automat', {
                 slotState: {
                     ...slot,
+                    gambleSeq: nextGambleSeq,
                     grid: serializeSlotGrid(slot.grid),
+                    bet: normalizeSlotBet(slot.bet ?? room.bet),
                     pendingWin: doubled,
                     gambleActive: true,
                     gambleStreak: (slot.gambleStreak || 0) + 1,
                     gambleHistory: nextHistory,
                     lastGambleCard: cardObj,
-                    statusText: `🔥 TREFIL! Výhra zdvojnásobena na ${doubled} 🪙! Můžeš vzít nebo zdvojit znovu!`,
+                    statusText: `🔥 Výhra zdvojnásobena na ${doubled} 🪙!`,
                     updatedAt: Date.now()
                 }
             });
@@ -1222,14 +1211,16 @@ export async function guessSlotGamble(choice) {
             await writeRoomUpdate('table_automat', {
                 slotState: {
                     ...slot,
+                    gambleSeq: nextGambleSeq,
                     grid: serializeSlotGrid(slot.grid),
+                    bet: normalizeSlotBet(slot.bet ?? room.bet),
                     pendingWin: 0,
                     winLines: [],
                     gambleActive: false,
                     gambleStreak: 0,
                     gambleHistory: nextHistory,
                     lastGambleCard: cardObj,
-                    statusText: `❌ Vedle! Padla ${isRedDraw ? 'Červená' : 'Černá'} — výhra ${pending} 🪙 propadla.`,
+                    statusText: `❌ Vedle! Padla ${isRedDraw ? 'Červená' : 'Černá'}.`,
                     updatedAt: Date.now()
                 },
                 chat
