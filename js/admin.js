@@ -577,33 +577,38 @@ export async function openAdminResetModal(tableId) {
             confirmText: 'Resetovat automat',
             confirmClass: 'bg-amber-600 hover:bg-amber-500 text-white',
             onConfirm: async (_, shouldRefund) => {
-                let nextTotalOut = room.totalOut || 0;
-                if (shouldRefund && activePlayer && pendingWin > 0) {
-                    const uData = await readUser(activePlayer.uid);
-                    if (uData) {
-                        await writeUserUpdate(activePlayer.uid, {
-                            credits: (uData.credits || 0) + pendingWin,
-                            wins: (uData.wins || 0) + 1
-                        });
-                    }
-                    nextTotalOut += pendingWin;
+                if (shouldRefund && hasActivePot) {
+                    const betsMap = room.gameType === 'kostky' ? (room.gameState?.bets || null) : null;
+                    const base = Math.floor(pot / players.length);
+                    const remainder = pot % players.length;
+                    await Promise.all(players.map(async (p, idx) => {
+                        const refund = betsMap
+                            ? Number(betsMap[p.uid] || 0)
+                            : (base + (idx === 0 ? remainder : 0));
+                        if (refund <= 0) return;
+                        const uData = await readUser(p.uid);
+                        if (uData) {
+                            await writeUserUpdate(p.uid, { credits: (uData.credits || 0) + refund });
+                        }
+                    }));
                 }
                 const chat = [...(room.chat || []).slice(-38), {
                     sender: 'Systém',
-                    text: '🛡️ Automat byl resetován správcem.',
+                    text: '🛡️ Stůl byl resetován správcem.',
                     time: Date.now(),
                     system: true
                 }];
                 await writeRoomUpdate(tableId, {
+                    status: 'waiting',
+                    pot: 0,
                     players: [],
                     spectators: [],
                     hostUid: null,
-                    status: 'waiting',
-                    totalOut: nextTotalOut,
-                    slotState: createDefaultSlotState(room.bet || 2),
+                    gameState: null,
+                    ...(room.gameType === 'kostky' ? { playerBets: {} } : {}),
                     chat
                 });
-                showToast("Výherní automat byl resetován.", "success");
+                showToast(`Stůl ${room.name} byl resetován.`, "success");
                 return true;
             }
         });
