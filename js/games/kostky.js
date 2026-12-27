@@ -1,23 +1,42 @@
-import { db, runTransaction, roomDoc, userDoc, readUser, writeUserUpdate } from '../firebase.js';
+import { db, runTransaction, roomDoc, userDoc } from '../firebase.js';
 import { state, FARKLE_TARGET } from '../state.js';
-import { escapeHtml, renderDiceSVG, showToast } from '../utils.js';
+import { escapeHtml, escapeJsAttr, renderDiceSVG, showToast } from '../utils.js';
 import { renderHostPreGameControls } from '../room.js';
 
 const MAX_TIEBREAK_ROUNDS = 5;
 const FARKLE_ROUND_END_SECONDS = 10;
+const FARKLE_BUST_AUTO_ADVANCE_MS = 2000;
+const FARKLE_BUST_FALLBACK_EXTRA_MS = 1500;
+const SELECTION_SYNC_DEBOUNCE_MS = 120;
 
-// Lokální stav výběru kostek a sledování animací (rychlé klikání bez zbytečných zápisů do Firestore)
+// Lokální stav výběru kostek a sledování animací (rychlé klikání bez zpoždění sítě)
 let localSelectionKey = '';
 let localSelectedIds = new Set();
 let lastAnimatedRollKey = '';
-let lastAnimatedTiebreakKey = '';
+let lastTiebreakAnimLevel = null;
+let animatedTiebreakRollKeys = new Set();
 let lastRenderCtx = null;
+
+// Synchronizace označených kostek do Firestore (aby je viděli ostatní hráči i diváci)
+let selectionSyncTimer = null;
+let selectionSyncInFlight = false;
+let pendingSelectionSync = null;
+let selectionSyncGen = 0;
 
 // Lokální odpočet 10 sekund na konci hry před návratem na sázky a pravidla
 let roundEndCountdownTimer = null;
 let activeRoundEndKey = null;
 let activeRoundEndDeadlineMs = 0;
 let roundEndResetInFlightKey = null;
+
+// Lokální odpočet 2 sekund při „nic nepadlo“ (automatické předání tahu bez tlačítka)
+let bustAutoAdvanceTimer = null;
+let bustRetryTimer = null;
+let activeBustKey = null;
+let activeBustDeadlineMs = 0;
+let activeBustFallbackAtMs = 0;
+let activeBustTriggered = false;
+let bustAdvanceInFlightKey = null;
 
 export function createFarkleRoundEndMeta() {
     const now = Date.now();
@@ -28,6 +47,119 @@ export function createFarkleRoundEndMeta() {
     };
 }
 
+function createFarkleBustMeta() {
+    const now = Date.now();
+    return {
+        bustId: `${now}_${Math.random().toString(36).slice(2, 8)}`,
+        bustAdvanceAt: now + FARKLE_BUST_AUTO_ADVANCE_MS
+    };
+}
+
+function clearBustAutoAdvanceTimer() {
+    if (bustAutoAdvanceTimer) {
+        clearInterval(bustAutoAdvanceTimer);
+        bustAutoAdvanceTimer = null;
+    }
+    if (bustRetryTimer) {
+        clearTimeout(bustRetryTimer);
+        bustRetryTimer = null;
+    }
+    activeBustKey = null;
+    activeBustDeadlineMs = 0;
+    activeBustFallbackAtMs = 0;
+    activeBustTriggered = false;
+}
+
+function cancelSelectionSync() {
+    selectionSyncGen++;
+    if (selectionSyncTimer) {
+        clearTimeout(selectionSyncTimer);
+        selectionSyncTimer = null;
+    }
+    pendingSelectionSync = null;
+}
+
+function scheduleSelectionSync(room) {
+    const gs = room?.gameState || {};
+    const tableId = state.currentRoomId || room?.id || 'table_kostky';
+    const myUid = state.currentUser?.uid;
+    if (!myUid || room?.status !== 'playing' || gs.phase !== 'select' || gs.isBust || gs.activePlayerUid !== myUid) {
+        return;
+    }
+
+    const validIds = new Set((gs.dice || []).map(d => d.id));
+    pendingSelectionSync = {
+        tableId,
+        roundNumber: gs.roundNumber || 1,
+        activePlayerUid: myUid,
+        rollNumber: gs.rollNumber || 0,
+        firstDieId: gs.dice?.[0]?.id || '',
+        ids: [...localSelectedIds].filter(id => validIds.has(id))
+    };
+
+    if (selectionSyncTimer) clearTimeout(selectionSyncTimer);
+    selectionSyncTimer = setTimeout(() => {
+        selectionSyncTimer = null;
+        flushSelectionSync();
+    }, SELECTION_SYNC_DEBOUNCE_MS);
+}
+
+async function flushSelectionSync() {
+    if (selectionSyncInFlight || !pendingSelectionSync) return;
+
+    const payload = pendingSelectionSync;
+    pendingSelectionSync = null;
+    const myGen = selectionSyncGen;
+
+    if (
+        state.currentRoomId !== payload.tableId ||
+        !state.currentUser ||
+        state.currentUser.uid !== payload.activePlayerUid
+    ) {
+        return;
+    }
+
+    selectionSyncInFlight = true;
+    try {
+        await runTransaction(db, async (tx) => {
+            if (myGen !== selectionSyncGen) return;
+
+            const ref = roomDoc(payload.tableId);
+            const snap = await tx.get(ref);
+            if (!snap.exists()) return;
+            if (myGen !== selectionSyncGen) return;
+
+            const latest = snap.data();
+            const gs = latest.gameState || {};
+            if (latest.status !== 'playing' || latest.gameType !== 'kostky') return;
+            if (gs.phase !== 'select' || gs.isBust || gs.activePlayerUid !== payload.activePlayerUid) return;
+            if ((gs.roundNumber || 1) !== payload.roundNumber) return;
+            if ((gs.rollNumber || 0) !== payload.rollNumber) return;
+            if ((gs.dice?.[0]?.id || '') !== payload.firstDieId) return;
+
+            const validIdsSet = new Set((gs.dice || []).map(d => d.id));
+            const nextIds = [...new Set(payload.ids.filter(id => validIdsSet.has(id)))];
+            const prevSorted = [...new Set(Array.isArray(gs.selectedDiceIds) ? gs.selectedDiceIds : [])].sort().join('|');
+            const nextSorted = [...nextIds].sort().join('|');
+            if (prevSorted === nextSorted) return;
+
+            tx.update(ref, {
+                gameState: {
+                    ...gs,
+                    selectedDiceIds: nextIds
+                }
+            });
+        });
+    } catch (err) {
+        console.error('Chyba synchronizace výběru kostek:', err);
+    } finally {
+        selectionSyncInFlight = false;
+        if (pendingSelectionSync) {
+            flushSelectionSync();
+        }
+    }
+}
+
 export function clearFarkleRoundEndTimer() {
     if (roundEndCountdownTimer) {
         clearInterval(roundEndCountdownTimer);
@@ -35,6 +167,9 @@ export function clearFarkleRoundEndTimer() {
     }
     activeRoundEndKey = null;
     activeRoundEndDeadlineMs = 0;
+    lastRenderCtx = null;
+    clearBustAutoAdvanceTimer();
+    cancelSelectionSync();
 }
 
 async function returnFarkleToWaiting(tableId, expectedRoundEndId) {
@@ -84,7 +219,10 @@ function ensureRoundEndCountdown(room, gs) {
     const endKey = expectedId || String(gs.returnToWaitingAt || gs.roundEndAt || 'legacy_end');
 
     if (activeRoundEndKey !== endKey) {
-        clearFarkleRoundEndTimer();
+        if (roundEndCountdownTimer) {
+            clearInterval(roundEndCountdownTimer);
+            roundEndCountdownTimer = null;
+        }
         activeRoundEndKey = endKey;
         const rawRemaining = gs.returnToWaitingAt
             ? gs.returnToWaitingAt - Date.now()
@@ -99,7 +237,12 @@ function ensureRoundEndCountdown(room, gs) {
 
         roundEndCountdownTimer = setInterval(() => {
             if (state.currentRoomId !== tableId || state.currentRoomData?.status !== 'round_end') {
-                clearFarkleRoundEndTimer();
+                if (roundEndCountdownTimer) {
+                    clearInterval(roundEndCountdownTimer);
+                    roundEndCountdownTimer = null;
+                }
+                activeRoundEndKey = null;
+                activeRoundEndDeadlineMs = 0;
                 return;
             }
             const remMs = Math.max(0, activeRoundEndDeadlineMs - Date.now());
@@ -124,6 +267,211 @@ function ensureRoundEndCountdown(room, gs) {
     }
 }
 
+function isSameBustState(curGs, expectedBustId, fallbackMeta) {
+    if (!curGs?.isBust) return false;
+    if (expectedBustId) return curGs.bustId === expectedBustId;
+    return (
+        (curGs.roundNumber || 1) === fallbackMeta.roundNumber &&
+        curGs.activePlayerUid === fallbackMeta.activePlayerUid &&
+        (curGs.rollNumber || 0) === fallbackMeta.rollNumber
+    );
+}
+
+async function advanceFarkleBust(tableId, expectedBustId, fallbackMeta) {
+    const guardKey = expectedBustId
+        || `legacy_${fallbackMeta.roundNumber}_${fallbackMeta.activePlayerUid}_${fallbackMeta.rollNumber}`;
+    if (bustAdvanceInFlightKey === guardKey) return;
+
+    if (state.isActionLocked) {
+        if (bustRetryTimer) clearTimeout(bustRetryTimer);
+        bustRetryTimer = setTimeout(() => {
+            bustRetryTimer = null;
+            const curRoom = state.currentRoomData;
+            if (
+                state.currentRoomId === tableId &&
+                curRoom?.status === 'playing' &&
+                isSameBustState(curRoom.gameState, expectedBustId, fallbackMeta)
+            ) {
+                advanceFarkleBust(tableId, expectedBustId, fallbackMeta);
+            }
+        }, 300);
+        return;
+    }
+
+    bustAdvanceInFlightKey = guardKey;
+    try {
+        await runTransaction(db, async (tx) => {
+            const ref = roomDoc(tableId);
+            const snap = await tx.get(ref);
+            if (!snap.exists()) return;
+            const latest = snap.data();
+            const gs = latest.gameState || {};
+            if (latest.status !== 'playing' || latest.gameType !== 'kostky') return;
+            if (!isSameBustState(gs, expectedBustId, fallbackMeta)) return;
+
+            const bustedUid = gs.activePlayerUid;
+            const players = latest.players || [];
+            const bustedNick = getPlayerNick(players, bustedUid);
+            const chat = [...(latest.chat || []).slice(-38)];
+            const lastTurnSummary = `💥 ${bustedNick} zapsal 0 bodů (nic nepadlo).`;
+            const updatedScores = { ...(gs.scores || {}) };
+
+            const transition = computePostTurnTransition(players, gs, bustedUid, updatedScores, lastTurnSummary, chat);
+
+            if (transition.action === 'finalize') {
+                const fin = buildFinalRankingAndPots(players, transition.nextGameState, false);
+                const payoutUids = Object.keys(fin.winningsByUid).filter(uid => fin.winningsByUid[uid] > 0);
+                const winRank1Set = new Set(fin.winnerUids);
+                const readUids = [...new Set([...payoutUids, ...fin.winnerUids])];
+                const uSnaps = await Promise.all(readUids.map(uid => tx.get(userDoc(uid))));
+
+                readUids.forEach((uid, idx) => {
+                    const uSnap = uSnaps[idx];
+                    if (!uSnap.exists()) return;
+                    const uData = uSnap.data();
+                    const won = fin.winningsByUid[uid] || 0;
+                    tx.update(userDoc(uid), {
+                        credits: (uData.credits || 0) + won,
+                        wins: (uData.wins || 0) + (winRank1Set.has(uid) ? 1 : 0)
+                    });
+                });
+
+                transition.chat.push({
+                    sender: 'Systém',
+                    text: `${fin.summaryText} ${fin.potText}`,
+                    time: Date.now(),
+                    system: true
+                });
+
+                tx.update(ref, {
+                    status: 'round_end',
+                    gameState: {
+                        ...transition.nextGameState,
+                        ...createFarkleRoundEndMeta(),
+                        phase: 'round_end',
+                        activePlayerUid: null,
+                        bustId: null,
+                        bustAdvanceAt: null,
+                        finalRanking: fin.finalRanking,
+                        potResults: fin.potResults,
+                        winnerUids: fin.winnerUids,
+                        summaryText: fin.summaryText
+                    },
+                    chat: transition.chat
+                });
+            } else {
+                tx.update(ref, {
+                    gameState: transition.nextGameState,
+                    chat: transition.chat
+                });
+            }
+        });
+
+        localSelectedIds = new Set();
+    } catch (err) {
+        console.error('Chyba automatického předání tahu po bustu:', err);
+        bustAdvanceInFlightKey = null;
+        if (bustRetryTimer) clearTimeout(bustRetryTimer);
+        bustRetryTimer = setTimeout(() => {
+            bustRetryTimer = null;
+            const curRoom = state.currentRoomData;
+            if (
+                state.currentRoomId === tableId &&
+                curRoom?.status === 'playing' &&
+                isSameBustState(curRoom.gameState, expectedBustId, fallbackMeta)
+            ) {
+                advanceFarkleBust(tableId, expectedBustId, fallbackMeta);
+            }
+        }, 1000);
+    }
+}
+
+function ensureBustAutoAdvance(room, gs, isPlayer, isMyTurn) {
+    const tableId = state.currentRoomId || room.id || 'table_kostky';
+    const expectedId = gs.bustId || null;
+    const fallbackMeta = {
+        roundNumber: gs.roundNumber || 1,
+        activePlayerUid: gs.activePlayerUid || null,
+        rollNumber: gs.rollNumber || 0
+    };
+    const bustKey = expectedId || `legacy_${fallbackMeta.roundNumber}_${fallbackMeta.activePlayerUid}_${fallbackMeta.rollNumber}`;
+
+    if (activeBustKey !== bustKey) {
+        clearBustAutoAdvanceTimer();
+        activeBustKey = bustKey;
+        activeBustTriggered = false;
+
+        let clampedRemaining = FARKLE_BUST_AUTO_ADVANCE_MS;
+        if (isMyTurn && gs.bustAdvanceAt) {
+            clampedRemaining = Math.min(FARKLE_BUST_AUTO_ADVANCE_MS, Math.max(0, gs.bustAdvanceAt - Date.now()));
+        }
+        activeBustDeadlineMs = Date.now() + clampedRemaining;
+        activeBustFallbackAtMs = activeBustDeadlineMs + FARKLE_BUST_FALLBACK_EXTRA_MS;
+
+        const tryTriggerIfDue = () => {
+            if (activeBustTriggered) return;
+            const now = Date.now();
+            if (isMyTurn) {
+                if (now >= activeBustDeadlineMs) {
+                    activeBustTriggered = true;
+                    if (bustAutoAdvanceTimer) {
+                        clearInterval(bustAutoAdvanceTimer);
+                        bustAutoAdvanceTimer = null;
+                    }
+                    advanceFarkleBust(tableId, expectedId, fallbackMeta);
+                }
+            } else if (isPlayer && now >= activeBustFallbackAtMs) {
+                activeBustTriggered = true;
+                if (bustAutoAdvanceTimer) {
+                    clearInterval(bustAutoAdvanceTimer);
+                    bustAutoAdvanceTimer = null;
+                }
+                advanceFarkleBust(tableId, expectedId, fallbackMeta);
+            }
+        };
+
+        if (isMyTurn && clampedRemaining <= 0) {
+            tryTriggerIfDue();
+            return;
+        }
+
+        bustAutoAdvanceTimer = setInterval(() => {
+            const curRoom = state.currentRoomData;
+            if (
+                state.currentRoomId !== tableId ||
+                curRoom?.status !== 'playing' ||
+                !isSameBustState(curRoom.gameState, expectedId, fallbackMeta)
+            ) {
+                clearBustAutoAdvanceTimer();
+                return;
+            }
+
+            const remMs = Math.max(0, activeBustDeadlineMs - Date.now());
+            const remSec = Math.ceil(remMs / 1000);
+            const pct = Math.max(0, Math.min(100, (remMs / FARKLE_BUST_AUTO_ADVANCE_MS) * 100));
+
+            const progEl = document.getElementById('farkle-bust-progress');
+            if (progEl) progEl.style.width = `${pct}%`;
+
+            const statusEl = document.getElementById('farkle-bust-countdown-text');
+            if (statusEl) {
+                if (remMs > 0) {
+                    const countEl = document.getElementById('farkle-bust-countdown');
+                    if (countEl) {
+                        countEl.textContent = String(remSec);
+                    } else {
+                        statusEl.innerHTML = `💥 Nic nepadlo — další hráč za <span id="farkle-bust-countdown" class="text-amber-300 font-black tabular-nums">${remSec}</span> s`;
+                    }
+                } else {
+                    statusEl.textContent = 'Předávám tah dalšímu hráči...';
+                }
+            }
+
+            tryTriggerIfDue();
+        }, 100);
+    }
+}
+
 function getPlayerNick(players, uid) {
     return state.allUsersMap[uid]?.nickname || players.find(p => p.uid === uid)?.nickname || 'Hráč';
 }
@@ -134,15 +482,40 @@ function getPlayerAvatar(players, uid) {
 
 function syncLocalSelectionContext(room) {
     const gs = room.gameState || {};
-    const key = `${room.id || 'table_kostky'}_${gs.roundNumber || 1}_${gs.activePlayerUid || ''}_${gs.rollNumber || 0}_${gs.phase || ''}`;
+    const firstDieId = gs.dice?.[0]?.id || '';
+    const key = `${room.id || 'table_kostky'}_${gs.roundNumber || 1}_${gs.activePlayerUid || ''}_${gs.rollNumber || 0}_${gs.phase || ''}_${firstDieId}`;
+    const validIds = new Set((gs.dice || []).map(d => d.id));
+
     if (key !== localSelectionKey) {
         localSelectionKey = key;
-        localSelectedIds = new Set();
+        if (
+            gs.phase === 'select' &&
+            !gs.isBust &&
+            gs.activePlayerUid === state.currentUser?.uid &&
+            Array.isArray(gs.selectedDiceIds)
+        ) {
+            localSelectedIds = new Set(gs.selectedDiceIds.filter(id => validIds.has(id)));
+        } else {
+            localSelectedIds = new Set();
+        }
     }
-    const validIds = new Set((gs.dice || []).map(d => d.id));
+
     for (const id of [...localSelectedIds]) {
         if (!validIds.has(id)) localSelectedIds.delete(id);
     }
+}
+
+function getDisplayedSelectedIds(gs, isMyTurn) {
+    const validIds = new Set((gs.dice || []).map(d => d.id));
+    if (isMyTurn) {
+        const filtered = new Set();
+        for (const id of localSelectedIds) {
+            if (validIds.has(id)) filtered.add(id);
+        }
+        return filtered;
+    }
+    const synced = Array.isArray(gs.selectedDiceIds) ? gs.selectedDiceIds : [];
+    return new Set(synced.filter(id => validIds.has(id)));
 }
 
 // ---------- Bodovací engine Farkle ----------
@@ -429,7 +802,8 @@ function buildFinalRankingAndPots(players, gs, useSumTiebreak = false) {
     const bets = gs.bets || {};
     const seqMap = gs.tiebreakScoresSeq || {};
     const sumMap = gs.tiebreakSumSeq || {};
-    const hadTiebreak = Array.isArray(gs.tiebreakHistory) && gs.tiebreakHistory.length > 0;
+    const hadTiebreak = (Array.isArray(gs.tiebreakHistory) && gs.tiebreakHistory.length > 0)
+        || Object.keys(seqMap).length > 0;
 
     const reached = players.filter(p => (scores[p.uid] || 0) >= target);
     const below = players.filter(p => (scores[p.uid] || 0) < target);
@@ -566,6 +940,8 @@ function createCleanTurnFields(nextUid) {
         rollNumber: 0,
         isBust: false,
         bustMessage: '',
+        bustId: null,
+        bustAdvanceAt: null,
         hotDiceBanner: false
     };
 }
@@ -646,6 +1022,7 @@ function computePostTurnTransition(players, gs, finishedUid, updatedScores, last
                     tiebreakReachedUids: reachedUids,
                     tiebreakGroupsPending: [],
                     tiebreakLevel: 1,
+                    tiebreakGroupRound: 1,
                     tiebreakRolls: {},
                     tiebreakScoresSeq: {},
                     tiebreakSumSeq: {},
@@ -707,7 +1084,7 @@ function renderSidePotsStrip(pots, players) {
     `;
 }
 
-function renderOnTableStandings(room, gs) {
+function renderOnTableStandings(room, gs, isMyTurn = false) {
     const players = room.players || [];
     const scores = gs.scores || {};
     const bets = gs.bets || {};
@@ -717,8 +1094,10 @@ function renderOnTableStandings(room, gs) {
     const ordered = [...players].sort((a, b) => (scores[b.uid] || 0) - (scores[a.uid] || 0));
 
     const currentSelPts = (() => {
-        if (gs.phase !== 'select' || gs.isBust || !state.currentUser || gs.activePlayerUid !== state.currentUser.uid) return 0;
-        const vals = (gs.dice || []).filter(d => localSelectedIds.has(d.id)).map(d => d.value);
+        if (gs.phase !== 'select' || gs.isBust) return 0;
+        const displayedIds = getDisplayedSelectedIds(gs, isMyTurn);
+        if (displayedIds.size === 0) return 0;
+        const vals = (gs.dice || []).filter(d => displayedIds.has(d.id)).map(d => d.value);
         const ev = evaluateFarkleSelection(vals);
         return ev.valid ? ev.score : 0;
     })();
@@ -742,8 +1121,8 @@ function renderOnTableStandings(room, gs) {
                     const isActive = gs.activePlayerUid === p.uid;
                     const hasPlayed = playedSet.has(p.uid);
                     const reached = pScore >= target;
-                    const liveBonus = isActive && gs.phase !== 'tiebreak'
-                        ? (gs.turnTempScore || 0) + (gs.activePlayerUid === state.currentUser?.uid ? currentSelPts : 0)
+                    const liveBonus = isActive && gs.phase !== 'tiebreak' && !gs.isBust
+                        ? (gs.turnTempScore || 0) + (gs.phase === 'select' ? currentSelPts : 0)
                         : 0;
 
                     let cardCls = 'bg-black/35 border-white/10';
@@ -767,7 +1146,9 @@ function renderOnTableStandings(room, gs) {
                         }
                     } else if (isActive) {
                         cardCls = 'bg-amber-950/55 border-amber-400 shadow-lg';
-                        badgeHtml = `<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500 text-slate-950 font-extrabold">🎲 Hází</span>`;
+                        badgeHtml = gs.isBust
+                            ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-rose-600 text-white font-extrabold">💥 Nic</span>`
+                            : `<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500 text-slate-950 font-extrabold">🎲 Hází</span>`;
                     } else if (hasPlayed) {
                         cardCls = 'bg-emerald-950/45 border-emerald-500/50';
                         badgeHtml = `<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-600/80 text-white font-bold">✓ Odehrál</span>`;
@@ -778,7 +1159,7 @@ function renderOnTableStandings(room, gs) {
                             <div class="flex items-center justify-between gap-1">
                                 <span class="text-xs font-extrabold text-white truncate">
                                     <span class="text-amber-300/90 mr-0.5">#${ranks[p.uid]}</span>
-                                    ${getPlayerAvatar(players, p.uid)} ${escapeHtml(getPlayerNick(players, p.uid))}
+                                    ${escapeHtml(getPlayerAvatar(players, p.uid))} ${escapeHtml(getPlayerNick(players, p.uid))}
                                 </span>
                                 <span class="text-[10px] text-amber-300/85 font-bold shrink-0">${bets[p.uid] || 0} 🪙</span>
                             </div>
@@ -807,8 +1188,30 @@ export function renderKostkyTable(room, isPlayer, isHost) {
     const players = room.players || [];
 
     if (room.status !== 'round_end') {
-        clearFarkleRoundEndTimer();
+        if (roundEndCountdownTimer) {
+            clearInterval(roundEndCountdownTimer);
+            roundEndCountdownTimer = null;
+        }
+        activeRoundEndKey = null;
+        activeRoundEndDeadlineMs = 0;
         roundEndResetInFlightKey = null;
+    }
+
+    if (room.status !== 'playing' || !gs.isBust) {
+        clearBustAutoAdvanceTimer();
+        bustAdvanceInFlightKey = null;
+    }
+
+    if (room.status !== 'playing') {
+        cancelSelectionSync();
+        lastAnimatedRollKey = '';
+        localSelectionKey = '';
+        localSelectedIds = new Set();
+    }
+
+    if (room.status !== 'playing' || gs.phase !== 'tiebreak') {
+        lastTiebreakAnimLevel = null;
+        animatedTiebreakRollKeys.clear();
     }
 
     // --- FÁZE ČEKÁNÍ ---
@@ -843,6 +1246,7 @@ export function renderKostkyTable(room, isPlayer, isHost) {
 
     // --- FÁZE KONCE HRY (10s odpočet před návratem na sázky a pravidla) ---
     if (room.status === 'round_end') {
+        cancelSelectionSync();
         ensureRoundEndCountdown(room, gs);
 
         const ranking = gs.finalRanking || [];
@@ -862,7 +1266,7 @@ export function renderKostkyTable(room, isPlayer, isHost) {
                         <span class="font-black text-base shrink-0 w-7 text-center">${medal}</span>
                         <div class="min-w-0">
                             <p class="text-sm font-extrabold text-white truncate">
-                                ${r.avatar || '😎'} ${escapeHtml(r.nickname)}
+                                ${escapeHtml(r.avatar || '😎')} ${escapeHtml(r.nickname)}
                                 ${r.reachedTarget ? '<span class="ml-1 text-[10px] px-1.5 py-0.5 rounded bg-amber-500/30 text-amber-200 font-bold">4000+</span>' : ''}
                             </p>
                             <p class="text-[11px] text-slate-300">
@@ -929,23 +1333,32 @@ export function renderKostkyTable(room, isPlayer, isHost) {
 
     // --- FÁZE ROZHOZU (TIEBREAK) ---
     if (gs.phase === 'tiebreak') {
+        cancelSelectionSync();
         const activeUid = gs.activePlayerUid;
         const activeName = getPlayerNick(players, activeUid);
         const isMyTurn = isPlayer && activeUid === state.currentUser.uid;
         const tbPlayers = gs.tiebreakParticipants || [];
         const tbRolls = gs.tiebreakRolls || {};
-        const tbKey = `tb_${gs.tiebreakLevel}_${Object.keys(tbRolls).sort().join('_')}`;
-        const shouldAnimTb = tbKey !== lastAnimatedTiebreakKey;
-        lastAnimatedTiebreakKey = tbKey;
+        const tbLevel = gs.tiebreakLevel || 1;
+        const pendingGroups = (gs.tiebreakGroupsPending || [])
+            .map(g => (Array.isArray(g?.uids) ? g.uids : []).filter(uid => players.some(p => p.uid === uid)))
+            .filter(uids => uids.length >= 2);
+
+        if (lastTiebreakAnimLevel !== tbLevel) {
+            lastTiebreakAnimLevel = tbLevel;
+            animatedTiebreakRollKeys.clear();
+        }
 
         statusText.textContent = isMyTurn
-            ? `⚔️ ROZHOZ (kolo ${gs.tiebreakLevel || 1})! Jsi na tahu — hoď 6 kostkami.`
-            : `⚔️ Rozhoz (kolo ${gs.tiebreakLevel || 1}) — čeká se na ${activeName}...`;
+            ? `⚔️ Rozhoz (kolo ${tbLevel}) — jsi na tahu! Hoď 6 kostkami.`
+            : `⚔️ Rozhoz (kolo ${tbLevel}) — na tahu je ${activeName}...`;
 
         const rollsHtml = tbPlayers.map(uid => {
             const r = tbRolls[uid];
             const isActive = uid === activeUid;
-            const isJustRolled = shouldAnimTb && Boolean(r);
+            const rollAnimKey = `${tbLevel}_${uid}_${(r?.dice || []).join('')}`;
+            const isJustRolled = Boolean(r) && !animatedTiebreakRollKeys.has(rollAnimKey);
+            if (r) animatedTiebreakRollKeys.add(rollAnimKey);
             return `
                 <div class="rounded-2xl p-3 border transition ${isActive
                     ? 'bg-amber-950/60 border-amber-400 shadow-lg'
@@ -953,7 +1366,7 @@ export function renderKostkyTable(room, isPlayer, isHost) {
                         ? 'bg-black/40 border-emerald-500/40'
                         : 'bg-black/30 border-white/10'}">
                     <div class="flex items-center justify-between gap-2 mb-2">
-                        <span class="font-bold text-sm text-white truncate">${getPlayerAvatar(players, uid)} ${escapeHtml(getPlayerNick(players, uid))}</span>
+                        <span class="font-bold text-sm text-white truncate">${escapeHtml(getPlayerAvatar(players, uid))} ${escapeHtml(getPlayerNick(players, uid))}</span>
                         ${r
                             ? `<span class="px-2 py-0.5 rounded-lg bg-amber-500/20 border border-amber-400/40 text-amber-300 font-black text-xs">${r.score} b.</span>`
                             : `<span class="text-xs text-slate-400">${isActive ? 'Hází...' : 'Čeká'}</span>`}
@@ -968,15 +1381,22 @@ export function renderKostkyTable(room, isPlayer, isHost) {
             `;
         }).join('');
 
+        const pendingHtml = pendingGroups.length > 0
+            ? `<p class="text-center text-[11px] text-violet-200/80">
+                Čekající skupiny rozhozu: ${pendingGroups.map(g => g.map(u => escapeHtml(getPlayerNick(players, u))).join(' & ')).join(' • ')}
+               </p>`
+            : '';
+
         center.innerHTML = `
             <div class="w-full flex flex-col items-center gap-3">
-                ${renderOnTableStandings(room, gs)}
+                ${renderOnTableStandings(room, gs, false)}
                 ${renderSidePotsStrip(gs.pots, players)}
                 <div class="w-full max-w-2xl bg-violet-950/40 border border-violet-400/40 rounded-2xl p-3.5 space-y-3">
                     <p class="text-center text-xs text-violet-200 font-semibold">
                         Rozhoz 1 hodem (6 kostek) — počítá se nejlepší možná Farkle kombinace. Nejvyšší vyhrává lepší místo!
                     </p>
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">${rollsHtml}</div>
+                    ${pendingHtml}
                 </div>
             </div>
         `;
@@ -1004,11 +1424,16 @@ export function renderKostkyTable(room, isPlayer, isHost) {
     const keptDice = gs.keptDice || [];
     const remainingPoolCount = Math.max(1, 6 - keptDice.length);
 
-    const rollKey = `${gs.roundNumber || 1}_${activeUid}_${gs.rollNumber || 0}`;
+    if (!isMyTurn || gs.phase !== 'select' || gs.isBust) {
+        cancelSelectionSync();
+    }
+
+    const rollKey = `${gs.roundNumber || 1}_${activeUid}_${gs.rollNumber || 0}_${dice[0]?.id || ''}`;
     const shouldAnimateDice = dice.length > 0 && rollKey !== lastAnimatedRollKey;
     if (dice.length > 0) lastAnimatedRollKey = rollKey;
 
-    const selectedDiceObjs = dice.filter(d => localSelectedIds.has(d.id));
+    const displayedSelectedIds = getDisplayedSelectedIds(gs, isMyTurn);
+    const selectedDiceObjs = dice.filter(d => displayedSelectedIds.has(d.id));
     const selEval = evaluateFarkleSelection(selectedDiceObjs.map(d => d.value));
     const hasValidSelection = selectedDiceObjs.length > 0 && selEval.valid;
     const remainingAfterSel = dice.length - selectedDiceObjs.length;
@@ -1030,7 +1455,7 @@ export function renderKostkyTable(room, isPlayer, isHost) {
             : `👀 ${activeName} vybírá kostky (bokem +${gs.turnTempScore || 0} b.)...`;
     }
 
-    // Vykreslení rozházených kostek na stole (žádná aktivní kostka není zašedlá)
+    // Vykreslení rozházených kostek na stole (označené kostky vidí aktivní hráč i všichni ostatní)
     let trayInnerHtml = '';
     if (dice.length === 0) {
         trayInnerHtml = `
@@ -1048,25 +1473,28 @@ export function renderKostkyTable(room, isPlayer, isHost) {
         `;
     } else {
         trayInnerHtml = dice.map(d => {
-            const isSelected = localSelectedIds.has(d.id);
+            const isSelected = !gs.isBust && displayedSelectedIds.has(d.id);
             const canClick = isMyTurn && gs.phase === 'select' && !gs.isBust;
 
             let ringCls = 'ring-0';
             if (isSelected) {
                 ringCls = 'ring-4 ring-amber-400 shadow-[0_0_22px_rgba(251,191,36,0.9)]';
             } else if (gs.isBust) {
-                ringCls = 'opacity-65 grayscale-[35%]';
+                ringCls = 'opacity-75 grayscale-[25%]';
             } else if (canClick) {
                 ringCls = 'hover:ring-2 hover:ring-emerald-300/90 hover:scale-105 cursor-pointer';
             }
 
-            const transformStyle = `left:${d.x}%; top:${d.y}%; transform:translate(-50%, -50%) rotate(${d.rot}deg)${isSelected ? ' scale(1.1)' : ''};`;
+            const safeX = Number.isFinite(Number(d.x)) ? Math.max(0, Math.min(100, Number(d.x))) : 50;
+            const safeY = Number.isFinite(Number(d.y)) ? Math.max(0, Math.min(100, Number(d.y))) : 50;
+            const safeRot = Number.isFinite(Number(d.rot)) ? Number(d.rot) : 0;
+            const transformStyle = `left:${safeX}%; top:${safeY}%; transform:translate(-50%, -50%) rotate(${safeRot}deg)${isSelected ? ' scale(1.1)' : ''};`;
             return `
                 <button type="button"
-                    ${canClick ? `onclick="toggleFarkleDie('${d.id}')"` : 'disabled'}
+                    ${canClick ? `onclick="toggleFarkleDie('${escapeJsAttr(d.id)}')"` : 'disabled'}
                     style="${transformStyle}"
                     class="absolute rounded-xl transition-all duration-150 focus:outline-none ${ringCls}"
-                    title="Kliknutím vybrat / odebrat kostku">
+                    title="${canClick ? 'Kliknutím vybrat / odebrat kostku' : isSelected ? 'Označená kostka' : ''}">
                     ${renderDiceSVG(d.value, shouldAnimateDice, 'w-11 h-11 sm:w-14 sm:h-14')}
                     ${isSelected ? `<span class="absolute -top-2 -right-2 w-5 h-5 rounded-full bg-amber-400 text-slate-950 font-black text-[11px] flex items-center justify-center shadow">✓</span>` : ''}
                 </button>
@@ -1113,6 +1541,15 @@ export function renderKostkyTable(room, isPlayer, isHost) {
                     </div>
                 </div>
             `;
+        } else if (selectedDiceObjs.length > 0) {
+            selectionBarHtml = `
+                <div class="flex flex-wrap items-center justify-center gap-2 bg-slate-950/60 border ${selEval.valid ? 'border-amber-400/50' : 'border-white/15'} rounded-xl px-3 py-2 text-xs w-full max-w-2xl text-center">
+                    ${selEval.valid
+                        ? `<span class="text-amber-300 font-bold">👀 ${escapeHtml(activeName)} vybral: +${selEval.score} b. <span class="text-emerald-200/85 font-medium">(${escapeHtml(selEval.label)})</span></span>
+                           <span class="text-slate-300">• při zápisu celkem <strong class="text-emerald-300">+${bankTotal} b.</strong></span>`
+                        : `<span class="text-slate-200">👀 ${escapeHtml(activeName)} právě označuje (${selectedDiceObjs.length} kostky)... • bokem <strong class="text-emerald-300">+${gs.turnTempScore || 0} b.</strong></span>`}
+                </div>
+            `;
         } else {
             selectionBarHtml = `
                 <p class="text-xs text-emerald-200/75 text-center">
@@ -1124,7 +1561,7 @@ export function renderKostkyTable(room, isPlayer, isHost) {
 
     center.innerHTML = `
         <div class="w-full flex flex-col items-center gap-3">
-            ${renderOnTableStandings(room, gs)}
+            ${renderOnTableStandings(room, gs, isMyTurn)}
             ${renderSidePotsStrip(gs.pots, players)}
 
             <!-- Stůl pro rozházené kostky -->
@@ -1140,18 +1577,29 @@ export function renderKostkyTable(room, isPlayer, isHost) {
     `;
 
     // --- TLAČÍTKA AKCÍ ---
-    if (!isMyTurn) {
-        actions.innerHTML = `<p class="text-xs text-emerald-100/75">${isPlayer ? 'Počkej na svůj tah...' : 'Sleduješ hru živě jako divák.'}</p>`;
+    if (gs.isBust) {
+        ensureBustAutoAdvance(room, gs, isPlayer, isMyTurn);
+        const remMs = Math.max(0, activeBustDeadlineMs - Date.now());
+        const remSec = Math.ceil(remMs / 1000);
+        const pct = Math.max(0, Math.min(100, (remMs / FARKLE_BUST_AUTO_ADVANCE_MS) * 100));
+
+        actions.innerHTML = `
+            <div class="w-full max-w-md bg-rose-950/55 border border-rose-500/50 rounded-2xl px-4 py-3 flex flex-col items-center gap-2">
+                <p id="farkle-bust-countdown-text" class="text-xs sm:text-sm font-bold text-rose-200 text-center">
+                    ${remMs > 0
+                        ? `💥 Nic nepadlo — další hráč za <span id="farkle-bust-countdown" class="text-amber-300 font-black tabular-nums">${remSec}</span> s`
+                        : 'Předávám tah dalšímu hráči...'}
+                </p>
+                <div class="w-full h-1.5 rounded-full bg-slate-900/90 overflow-hidden">
+                    <div id="farkle-bust-progress" class="h-full bg-gradient-to-r from-rose-500 to-amber-400 transition-all duration-100" style="width:${pct}%"></div>
+                </div>
+            </div>
+        `;
         return;
     }
 
-    if (gs.isBust) {
-        actions.innerHTML = `
-            <button onclick="confirmFarkleBust()"
-                class="px-7 py-3.5 rounded-2xl bg-gradient-to-r from-rose-600 to-rose-500 hover:from-rose-500 hover:to-rose-400 text-white font-black text-base shadow-xl transition active:scale-95">
-                ➡️ Další hráč (nic nepadlo)
-            </button>
-        `;
+    if (!isMyTurn) {
+        actions.innerHTML = `<p class="text-xs text-emerald-100/75">${isPlayer ? 'Počkej na svůj tah...' : 'Sleduješ hru živě jako divák.'}</p>`;
         return;
     }
 
@@ -1199,13 +1647,19 @@ export function renderKostkyTable(room, isPlayer, isHost) {
     `;
 }
 
-// ---------- Lokální výběr kostek (bez zpoždění sítě) ----------
+// ---------- Lokální výběr kostek + živá synchronizace ostatním ----------
 
 export function toggleFarkleDie(dieId) {
-    if (!lastRenderCtx) return;
+    if (!lastRenderCtx || state.userProfile?.banned) return;
     const { room, isPlayer, isHost } = lastRenderCtx;
     const gs = room.gameState || {};
-    if (room.status !== 'playing' || !isPlayer || gs.activePlayerUid !== state.currentUser?.uid) return;
+    const myUid = state.currentUser?.uid;
+    if (
+        room.status !== 'playing'
+        || !isPlayer
+        || !(Array.isArray(room.players) ? room.players : []).some(p => p?.uid === myUid)
+        || gs.activePlayerUid !== myUid
+    ) return;
     if (gs.phase !== 'select' || gs.isBust) return;
 
     syncLocalSelectionContext(room);
@@ -1225,59 +1679,85 @@ export function toggleFarkleDie(dieId) {
     }
 
     renderKostkyTable(room, isPlayer, isHost);
+    scheduleSelectionSync(room);
 }
 window.toggleFarkleDie = toggleFarkleDie;
 
 export function selectAllScoringFarkleDice() {
-    if (!lastRenderCtx) return;
+    if (!lastRenderCtx || state.userProfile?.banned) return;
     const { room, isPlayer, isHost } = lastRenderCtx;
     const gs = room.gameState || {};
-    if (room.status !== 'playing' || !isPlayer || gs.activePlayerUid !== state.currentUser?.uid) return;
+    const myUid = state.currentUser?.uid;
+    if (
+        room.status !== 'playing'
+        || !isPlayer
+        || !(Array.isArray(room.players) ? room.players : []).some(p => p?.uid === myUid)
+        || gs.activePlayerUid !== myUid
+    ) return;
     if (gs.phase !== 'select' || gs.isBust) return;
 
     syncLocalSelectionContext(room);
     const best = findBestScoringSubset(gs.dice || []);
     localSelectedIds = new Set(best.ids);
     renderKostkyTable(room, isPlayer, isHost);
+    scheduleSelectionSync(room);
 }
 window.selectAllScoringFarkleDice = selectAllScoringFarkleDice;
 
 export function clearFarkleSelection() {
-    if (!lastRenderCtx) return;
+    if (!lastRenderCtx || state.userProfile?.banned) return;
     const { room, isPlayer, isHost } = lastRenderCtx;
+    const gs = room.gameState || {};
+    const myUid = state.currentUser?.uid;
+    if (
+        room.status !== 'playing'
+        || !isPlayer
+        || !(Array.isArray(room.players) ? room.players : []).some(p => p?.uid === myUid)
+        || gs.activePlayerUid !== myUid
+    ) return;
+    if (gs.phase !== 'select' || gs.isBust) return;
+
     syncLocalSelectionContext(room);
     localSelectedIds = new Set();
     renderKostkyTable(room, isPlayer, isHost);
+    scheduleSelectionSync(room);
 }
 window.clearFarkleSelection = clearFarkleSelection;
 
 // ---------- Herní akce (atomické transakce do Firestore) ----------
 
 export async function rollFarkleDice() {
-    if (!state.currentRoomId || !state.currentRoomData || !state.currentUser || state.isActionLocked) return;
+    if (!state.currentRoomId || !state.currentRoomData || !state.currentUser || state.userProfile?.banned || state.isActionLocked) return;
     const tableId = state.currentRoomId;
     const myUid = state.currentUser.uid;
+    cancelSelectionSync();
     state.isActionLocked = true;
 
     try {
-        await runTransaction(db, async (tx) => {
+        const result = await runTransaction(db, async (tx) => {
             const ref = roomDoc(tableId);
-            const snap = await tx.get(ref);
-            if (!snap.exists()) return;
+            const uRef = userDoc(myUid);
+            const [snap, mySnap] = await Promise.all([tx.get(ref), tx.get(uRef)]);
+            if (!snap.exists() || !mySnap.exists()) return { status: 'missing' };
+
+            const myData = mySnap.data();
+            if (myData?.banned) return { status: 'banned' };
+
             const latest = snap.data();
+            const players = Array.isArray(latest.players) ? latest.players : [];
             const gs = latest.gameState || {};
-            if (latest.status !== 'playing' || latest.gameType !== 'kostky') return;
-            if (gs.phase !== 'roll' || gs.activePlayerUid !== myUid) return;
+            if (latest.status !== 'playing' || latest.gameType !== 'kostky') return { status: 'invalid' };
+            if (!players.some(p => p?.uid === myUid)) return { status: 'not_player' };
+            if (gs.phase !== 'roll' || gs.activePlayerUid !== myUid) return { status: 'invalid' };
 
             const keptDice = gs.keptDice || [];
             const diceCount = Math.max(1, 6 - keptDice.length);
             const nextRollNum = (gs.rollNumber || 0) + 1;
             const newDice = generateScatteredDice(diceCount, nextRollNum);
             const isBust = !hasAnyScoringRoll(newDice);
-            const players = latest.players || [];
             const myNick = getPlayerNick(players, myUid);
 
-            const chat = [...(latest.chat || []).slice(-38)];
+            const chat = [...(Array.isArray(latest.chat) ? latest.chat : []).slice(-38)];
             if (isBust) {
                 chat.push({
                     sender: 'Systém',
@@ -1286,6 +1766,10 @@ export async function rollFarkleDice() {
                     system: true
                 });
             }
+
+            const bustMeta = isBust
+                ? createFarkleBustMeta()
+                : { bustId: null, bustAdvanceAt: null };
 
             tx.update(ref, {
                 gameState: {
@@ -1296,11 +1780,17 @@ export async function rollFarkleDice() {
                     selectedDiceIds: [],
                     isBust,
                     hotDiceBanner: false,
-                    bustMessage: isBust ? `Nic nepadlo! Ztrácíš ${gs.turnTempScore || 0} odložených bodů.` : ''
+                    bustMessage: isBust ? `Nic nepadlo! Ztrácíš ${gs.turnTempScore || 0} odložených bodů.` : '',
+                    ...bustMeta
                 },
                 chat
             });
+            return { status: 'ok' };
         });
+
+        if (result?.status === 'banned') {
+            showToast('Tvůj účet je zablokován.', 'error');
+        }
     } catch (err) {
         console.error('Chyba hodu Farkle:', err);
         showToast('Nepodařilo se hodit kostkami.', 'error');
@@ -1311,7 +1801,7 @@ export async function rollFarkleDice() {
 window.rollFarkleDice = rollFarkleDice;
 
 export async function rollAgainFarkle() {
-    if (!state.currentRoomId || !state.currentRoomData || !state.currentUser || state.isActionLocked) return;
+    if (!state.currentRoomId || !state.currentRoomData || !state.currentUser || state.userProfile?.banned || state.isActionLocked) return;
     const room = state.currentRoomData;
     const gsNow = room.gameState || {};
     syncLocalSelectionContext(room);
@@ -1327,25 +1817,33 @@ export async function rollAgainFarkle() {
 
     const tableId = state.currentRoomId;
     const myUid = state.currentUser.uid;
+    cancelSelectionSync();
     state.isActionLocked = true;
 
     try {
-        await runTransaction(db, async (tx) => {
+        const result = await runTransaction(db, async (tx) => {
             const ref = roomDoc(tableId);
-            const snap = await tx.get(ref);
-            if (!snap.exists()) return;
+            const uRef = userDoc(myUid);
+            const [snap, mySnap] = await Promise.all([tx.get(ref), tx.get(uRef)]);
+            if (!snap.exists() || !mySnap.exists()) return { status: 'missing' };
+
+            const myData = mySnap.data();
+            if (myData?.banned) return { status: 'banned' };
+
             const latest = snap.data();
+            const players = Array.isArray(latest.players) ? latest.players : [];
             const gs = latest.gameState || {};
-            if (latest.status !== 'playing' || latest.gameType !== 'kostky') return;
-            if (gs.phase !== 'select' || gs.isBust || gs.activePlayerUid !== myUid) return;
+            if (latest.status !== 'playing' || latest.gameType !== 'kostky') return { status: 'invalid' };
+            if (!players.some(p => p?.uid === myUid)) return { status: 'not_player' };
+            if (gs.phase !== 'select' || gs.isBust || gs.activePlayerUid !== myUid) return { status: 'invalid' };
 
             const selSet = new Set(selectedIdsSnapshot);
             const currentDice = gs.dice || [];
             const chosen = currentDice.filter(d => selSet.has(d.id));
-            if (chosen.length === 0) return;
+            if (chosen.length === 0) return { status: 'invalid' };
 
             const ev = evaluateFarkleSelection(chosen.map(d => d.value));
-            if (!ev.valid) return;
+            if (!ev.valid) return { status: 'invalid' };
 
             const nextTemp = (gs.turnTempScore || 0) + ev.score;
             const remainingCount = currentDice.length - chosen.length;
@@ -1355,9 +1853,8 @@ export async function rollAgainFarkle() {
             const nextDice = generateScatteredDice(isHot ? 6 : remainingCount, nextRollNum);
             const isBust = !hasAnyScoringRoll(nextDice);
 
-            const players = latest.players || [];
             const myNick = getPlayerNick(players, myUid);
-            const chat = [...(latest.chat || []).slice(-38)];
+            const chat = [...(Array.isArray(latest.chat) ? latest.chat : []).slice(-38)];
 
             if (isHot) {
                 chat.push({
@@ -1376,6 +1873,10 @@ export async function rollAgainFarkle() {
                 });
             }
 
+            const bustMeta = isBust
+                ? createFarkleBustMeta()
+                : { bustId: null, bustAdvanceAt: null };
+
             tx.update(ref, {
                 gameState: {
                     ...gs,
@@ -1387,13 +1888,19 @@ export async function rollAgainFarkle() {
                     rollNumber: nextRollNum,
                     isBust,
                     hotDiceBanner: isHot,
-                    bustMessage: isBust ? `Nic nepadlo! Ztrácíš ${nextTemp} odložených bodů.` : ''
+                    bustMessage: isBust ? `Nic nepadlo! Ztrácíš ${nextTemp} odložených bodů.` : '',
+                    ...bustMeta
                 },
                 chat
             });
+            return { status: 'ok' };
         });
 
-        localSelectedIds = new Set();
+        if (result?.status === 'ok') {
+            localSelectedIds = new Set();
+        } else if (result?.status === 'banned') {
+            showToast('Tvůj účet je zablokován.', 'error');
+        }
     } catch (err) {
         console.error('Chyba dalšího hodu Farkle:', err);
         showToast('Nepodařilo se hodit znovu.', 'error');
@@ -1403,89 +1910,8 @@ export async function rollAgainFarkle() {
 }
 window.rollAgainFarkle = rollAgainFarkle;
 
-export async function confirmFarkleBust() {
-    if (!state.currentRoomId || !state.currentRoomData || !state.currentUser || state.isActionLocked) return;
-    const tableId = state.currentRoomId;
-    const myUid = state.currentUser.uid;
-    state.isActionLocked = true;
-
-    try {
-        await runTransaction(db, async (tx) => {
-            const ref = roomDoc(tableId);
-            const snap = await tx.get(ref);
-            if (!snap.exists()) return;
-            const latest = snap.data();
-            const gs = latest.gameState || {};
-            if (latest.status !== 'playing' || latest.gameType !== 'kostky') return;
-            if (!gs.isBust || gs.activePlayerUid !== myUid) return;
-
-            const players = latest.players || [];
-            const myNick = getPlayerNick(players, myUid);
-            const chat = [...(latest.chat || []).slice(-38)];
-            const lastTurnSummary = `💥 ${myNick} zapsal 0 bodů (nic nepadlo).`;
-            const updatedScores = { ...(gs.scores || {}) };
-
-            const transition = computePostTurnTransition(players, gs, myUid, updatedScores, lastTurnSummary, chat);
-
-            if (transition.action === 'finalize') {
-                const fin = buildFinalRankingAndPots(players, transition.nextGameState, false);
-                const payoutUids = Object.keys(fin.winningsByUid).filter(uid => fin.winningsByUid[uid] > 0);
-                const winRank1Set = new Set(fin.winnerUids);
-                const readUids = [...new Set([...payoutUids, ...fin.winnerUids])];
-                const uSnaps = await Promise.all(readUids.map(uid => tx.get(userDoc(uid))));
-
-                readUids.forEach((uid, idx) => {
-                    const uSnap = uSnaps[idx];
-                    if (!uSnap.exists()) return;
-                    const uData = uSnap.data();
-                    const won = fin.winningsByUid[uid] || 0;
-                    tx.update(userDoc(uid), {
-                        credits: (uData.credits || 0) + won,
-                        wins: (uData.wins || 0) + (winRank1Set.has(uid) ? 1 : 0)
-                    });
-                });
-
-                transition.chat.push({
-                    sender: 'Systém',
-                    text: `${fin.summaryText} ${fin.potText}`,
-                    time: Date.now(),
-                    system: true
-                });
-
-                tx.update(ref, {
-                    status: 'round_end',
-                    gameState: {
-                        ...transition.nextGameState,
-                        ...createFarkleRoundEndMeta(),
-                        phase: 'round_end',
-                        activePlayerUid: null,
-                        finalRanking: fin.finalRanking,
-                        potResults: fin.potResults,
-                        winnerUids: fin.winnerUids,
-                        summaryText: fin.summaryText
-                    },
-                    chat: transition.chat
-                });
-            } else {
-                tx.update(ref, {
-                    gameState: transition.nextGameState,
-                    chat: transition.chat
-                });
-            }
-        });
-
-        localSelectedIds = new Set();
-    } catch (err) {
-        console.error('Chyba předání tahu po bustu:', err);
-        showToast('Nepodařilo se předat tah.', 'error');
-    } finally {
-        state.isActionLocked = false;
-    }
-}
-window.confirmFarkleBust = confirmFarkleBust;
-
 export async function bankFarkleScore() {
-    if (!state.currentRoomId || !state.currentRoomData || !state.currentUser || state.isActionLocked) return;
+    if (!state.currentRoomId || !state.currentRoomData || !state.currentUser || state.userProfile?.banned || state.isActionLocked) return;
     const room = state.currentRoomData;
     const gsNow = room.gameState || {};
     syncLocalSelectionContext(room);
@@ -1504,34 +1930,41 @@ export async function bankFarkleScore() {
 
     const tableId = state.currentRoomId;
     const myUid = state.currentUser.uid;
+    cancelSelectionSync();
     state.isActionLocked = true;
 
     try {
-        await runTransaction(db, async (tx) => {
+        const result = await runTransaction(db, async (tx) => {
             const ref = roomDoc(tableId);
-            const snap = await tx.get(ref);
-            if (!snap.exists()) return;
+            const uRef = userDoc(myUid);
+            const [snap, mySnap] = await Promise.all([tx.get(ref), tx.get(uRef)]);
+            if (!snap.exists() || !mySnap.exists()) return { status: 'missing' };
+
+            const myData = mySnap.data();
+            if (myData?.banned) return { status: 'banned' };
+
             const latest = snap.data();
+            const players = Array.isArray(latest.players) ? latest.players : [];
             const gs = latest.gameState || {};
-            if (latest.status !== 'playing' || latest.gameType !== 'kostky') return;
-            if (gs.activePlayerUid !== myUid || gs.isBust) return;
+            if (latest.status !== 'playing' || latest.gameType !== 'kostky') return { status: 'invalid' };
+            if (!players.some(p => p?.uid === myUid)) return { status: 'not_player' };
+            if (gs.activePlayerUid !== myUid || gs.isBust) return { status: 'invalid' };
 
             let gained = gs.turnTempScore || 0;
             if (gs.phase === 'select') {
                 const selSet = new Set(selectedIdsSnapshot);
                 const chosen = (gs.dice || []).filter(d => selSet.has(d.id));
                 const ev = evaluateFarkleSelection(chosen.map(d => d.value));
-                if (!ev.valid || chosen.length === 0) return;
+                if (!ev.valid || chosen.length === 0) return { status: 'invalid' };
                 gained += ev.score;
             } else if (!(gs.phase === 'roll' && gained > 0)) {
-                return;
+                return { status: 'invalid' };
             }
 
-            const players = latest.players || [];
             const myNick = getPlayerNick(players, myUid);
             const updatedScores = { ...(gs.scores || {}), [myUid]: (gs.scores?.[myUid] || 0) + gained };
             const lastTurnSummary = `✅ ${myNick} zapsal +${gained} bodů (celkem ${updatedScores[myUid]}).`;
-            const chat = [...(latest.chat || []).slice(-38), {
+            const chat = [...(Array.isArray(latest.chat) ? latest.chat : []).slice(-38), {
                 sender: 'Systém',
                 text: lastTurnSummary,
                 time: Date.now(),
@@ -1542,19 +1975,21 @@ export async function bankFarkleScore() {
 
             if (transition.action === 'finalize') {
                 const fin = buildFinalRankingAndPots(players, transition.nextGameState, false);
-                const payoutUids = Object.keys(fin.winningsByUid).filter(uid => fin.winningsByUid[uid] > 0);
+                const payoutUids = Object.keys(fin.winningsByUid).filter(uid => (Number(fin.winningsByUid[uid]) || 0) > 0);
                 const winRank1Set = new Set(fin.winnerUids);
                 const readUids = [...new Set([...payoutUids, ...fin.winnerUids])];
-                const uSnaps = await Promise.all(readUids.map(uid => tx.get(userDoc(uid))));
+                const uSnaps = await Promise.all(
+                    readUids.map(uid => uid === myUid ? Promise.resolve(mySnap) : tx.get(userDoc(uid)))
+                );
 
                 readUids.forEach((uid, idx) => {
                     const uSnap = uSnaps[idx];
                     if (!uSnap.exists()) return;
                     const uData = uSnap.data();
-                    const won = fin.winningsByUid[uid] || 0;
+                    const won = Math.max(0, Number(fin.winningsByUid[uid]) || 0);
                     tx.update(userDoc(uid), {
-                        credits: (uData.credits || 0) + won,
-                        wins: (uData.wins || 0) + (winRank1Set.has(uid) ? 1 : 0)
+                        credits: Math.max(0, Number(uData.credits) || 0) + won,
+                        wins: (Number(uData.wins) || 0) + (winRank1Set.has(uid) ? 1 : 0)
                     });
                 });
 
@@ -1572,6 +2007,8 @@ export async function bankFarkleScore() {
                         ...createFarkleRoundEndMeta(),
                         phase: 'round_end',
                         activePlayerUid: null,
+                        bustId: null,
+                        bustAdvanceAt: null,
                         finalRanking: fin.finalRanking,
                         potResults: fin.potResults,
                         winnerUids: fin.winnerUids,
@@ -1585,9 +2022,14 @@ export async function bankFarkleScore() {
                     chat: transition.chat
                 });
             }
+            return { status: 'ok' };
         });
 
-        localSelectedIds = new Set();
+        if (result?.status === 'ok') {
+            localSelectedIds = new Set();
+        } else if (result?.status === 'banned') {
+            showToast('Tvůj účet je zablokován.', 'error');
+        }
     } catch (err) {
         console.error('Chyba zápisu bodů Farkle:', err);
         showToast('Nepodařilo se zapsat body.', 'error');
@@ -1597,23 +2039,123 @@ export async function bankFarkleScore() {
 }
 window.bankFarkleScore = bankFarkleScore;
 
+function resolveTiebreakStep(players, gs, tiebreakRolls, tiebreakScoresSeq, tiebreakSumSeq, tiebreakHistory, chat) {
+    const reachedUids = (gs.tiebreakReachedUids || gs.tiebreakParticipants || [])
+        .filter(uid => players.some(p => p.uid === uid));
+    const activeSet = new Set(reachedUids);
+    const participants = (gs.tiebreakParticipants || []).filter(uid => activeSet.has(uid));
+    const curLevel = gs.tiebreakLevel || 1;
+    const curGroupRound = gs.tiebreakGroupRound || 1;
+
+    const cleanPending = (gs.tiebreakGroupsPending || [])
+        .map(g => (Array.isArray(g?.uids) ? g.uids : []).filter(uid => activeSet.has(uid)))
+        .filter(uids => uids.length >= 2);
+
+    const activeTied = findTiedGroups(participants, tiebreakScoresSeq);
+
+    if (activeTied.length > 0 && curGroupRound < MAX_TIEBREAK_ROUNDS) {
+        const nextGroup = activeTied[0];
+        const nextPending = [...activeTied.slice(1), ...cleanPending].map(uids => ({ uids }));
+        const sameGroup = nextGroup.length === participants.length
+            && nextGroup.every(u => participants.includes(u));
+        const nextGroupRound = sameGroup ? curGroupRound + 1 : 1;
+
+        chat.push({
+            sender: 'Systém',
+            text: `⚔️ Další shoda (${nextGroup.map(u => getPlayerNick(players, u)).join(' & ')})! Pokračuje rozhoz kolem ${curLevel + 1}.`,
+            time: Date.now(),
+            system: true
+        });
+        return {
+            finalize: false,
+            nextGameState: {
+                ...gs,
+                tiebreakReachedUids: reachedUids,
+                tiebreakParticipants: nextGroup,
+                tiebreakGroupsPending: nextPending,
+                tiebreakLevel: curLevel + 1,
+                tiebreakGroupRound: nextGroupRound,
+                tiebreakRolls: {},
+                tiebreakScoresSeq,
+                tiebreakSumSeq,
+                tiebreakHistory,
+                activePlayerUid: nextGroup[0]
+            }
+        };
+    }
+
+    if (cleanPending.length > 0) {
+        const nextGroup = cleanPending[0];
+        const restPending = cleanPending.slice(1).map(uids => ({ uids }));
+
+        chat.push({
+            sender: 'Systém',
+            text: `⚔️ Rozhoz pokračuje pro další nerozhodnou skupinu: ${nextGroup.map(u => getPlayerNick(players, u)).join(' & ')}!`,
+            time: Date.now(),
+            system: true
+        });
+        return {
+            finalize: false,
+            nextGameState: {
+                ...gs,
+                tiebreakReachedUids: reachedUids,
+                tiebreakParticipants: nextGroup,
+                tiebreakGroupsPending: restPending,
+                tiebreakLevel: curLevel + 1,
+                tiebreakGroupRound: 1,
+                tiebreakRolls: {},
+                tiebreakScoresSeq,
+                tiebreakSumSeq,
+                tiebreakHistory,
+                activePlayerUid: nextGroup[0]
+            }
+        };
+    }
+
+    const stillTied = findTiedGroups(reachedUids, tiebreakScoresSeq);
+    return {
+        finalize: true,
+        useSumTiebreak: stillTied.length > 0,
+        nextGameState: {
+            ...gs,
+            tiebreakReachedUids: reachedUids,
+            tiebreakParticipants: participants,
+            tiebreakGroupsPending: [],
+            tiebreakRolls,
+            tiebreakScoresSeq,
+            tiebreakSumSeq,
+            tiebreakHistory
+        }
+    };
+}
+
 export async function rollFarkleTiebreak() {
-    if (!state.currentRoomId || !state.currentRoomData || !state.currentUser || state.isActionLocked) return;
+    if (!state.currentRoomId || !state.currentRoomData || !state.currentUser || state.userProfile?.banned || state.isActionLocked) return;
     const tableId = state.currentRoomId;
     const myUid = state.currentUser.uid;
     state.isActionLocked = true;
 
     try {
-        await runTransaction(db, async (tx) => {
+        const result = await runTransaction(db, async (tx) => {
             const ref = roomDoc(tableId);
-            const snap = await tx.get(ref);
-            if (!snap.exists()) return;
-            const latest = snap.data();
-            const gs = latest.gameState || {};
-            if (latest.status !== 'playing' || latest.gameType !== 'kostky') return;
-            if (gs.phase !== 'tiebreak' || gs.activePlayerUid !== myUid) return;
+            const uRef = userDoc(myUid);
+            const [snap, mySnap] = await Promise.all([tx.get(ref), tx.get(uRef)]);
+            if (!snap.exists() || !mySnap.exists()) return { status: 'missing' };
 
-            const players = latest.players || [];
+            const myData = mySnap.data();
+            if (myData?.banned) return { status: 'banned' };
+
+            const latest = snap.data();
+            const players = Array.isArray(latest.players) ? latest.players : [];
+            const gs = latest.gameState || {};
+            const participants = Array.isArray(gs.tiebreakParticipants) ? gs.tiebreakParticipants : [];
+            if (latest.status !== 'playing' || latest.gameType !== 'kostky') return { status: 'invalid' };
+            if (!players.some(p => p?.uid === myUid)) return { status: 'not_player' };
+            if (gs.phase !== 'tiebreak' || gs.activePlayerUid !== myUid || !participants.includes(myUid)) {
+                return { status: 'invalid' };
+            }
+            if (gs.tiebreakRolls?.[myUid]) return { status: 'invalid' };
+
             const myNick = getPlayerNick(players, myUid);
             const diceObjs = generateScatteredDice(6, (gs.tiebreakLevel || 1) * 100);
             const diceVals = diceObjs.map(d => d.value);
@@ -1633,14 +2175,13 @@ export async function rollFarkleTiebreak() {
                 [myUid]: [...(gs.tiebreakSumSeq?.[myUid] || []), sum]
             };
 
-            const chat = [...(latest.chat || []).slice(-38), {
+            const chat = [...(Array.isArray(latest.chat) ? latest.chat : []).slice(-38), {
                 sender: 'Systém',
                 text: `⚔️ ${myNick} hodil v rozhozu [${diceVals.join(', ')}] = ${best.score} b. (${best.label}).`,
                 time: Date.now(),
                 system: true
             }];
 
-            const participants = gs.tiebreakParticipants || [];
             const nextUnrolled = participants.find(uid => !tiebreakRolls[uid]);
 
             if (nextUnrolled) {
@@ -1654,7 +2195,7 @@ export async function rollFarkleTiebreak() {
                     },
                     chat
                 });
-                return;
+                return { status: 'ok' };
             }
 
             // Všichni v aktuální skupině rozhozu už hodili
@@ -1670,60 +2211,42 @@ export async function rollFarkleTiebreak() {
                 }))
             };
             const tiebreakHistory = [...(gs.tiebreakHistory || []), historyEntry];
-            const reachedUids = (gs.tiebreakReachedUids || participants)
-                .filter(uid => players.some(p => p.uid === uid));
 
-            const curLevel = gs.tiebreakLevel || 1;
-            const tiedGroups = findTiedGroups(reachedUids, tiebreakScoresSeq);
-
-            if (tiedGroups.length > 0 && curLevel < MAX_TIEBREAK_ROUNDS) {
-                const nextGroup = tiedGroups[0];
-                const restGroups = tiedGroups.slice(1).map(uids => ({ uids }));
-                chat.push({
-                    sender: 'Systém',
-                    text: `⚔️ Další shoda (${nextGroup.map(u => getPlayerNick(players, u)).join(' & ')})! Pokračuje rozhoz kolem ${curLevel + 1}.`,
-                    time: Date.now(),
-                    system: true
-                });
-                tx.update(ref, {
-                    gameState: {
-                        ...gs,
-                        tiebreakParticipants: nextGroup,
-                        tiebreakGroupsPending: restGroups,
-                        tiebreakLevel: curLevel + 1,
-                        tiebreakRolls: {},
-                        tiebreakScoresSeq,
-                        tiebreakSumSeq,
-                        tiebreakHistory,
-                        activePlayerUid: nextGroup[0]
-                    },
-                    chat
-                });
-                return;
-            }
-
-            // Rozhoz je rozhodnutý (při vyčerpání MAX_TIEBREAK_ROUNDS rozhodne součet ok)
-            const nextGs = {
-                ...gs,
+            const step = resolveTiebreakStep(
+                players,
+                gs,
                 tiebreakRolls,
                 tiebreakScoresSeq,
                 tiebreakSumSeq,
-                tiebreakHistory
-            };
-            const fin = buildFinalRankingAndPots(players, nextGs, tiedGroups.length > 0);
-            const payoutUids = Object.keys(fin.winningsByUid).filter(uid => fin.winningsByUid[uid] > 0);
+                tiebreakHistory,
+                chat
+            );
+
+            if (!step.finalize) {
+                tx.update(ref, {
+                    gameState: step.nextGameState,
+                    chat
+                });
+                return { status: 'ok' };
+            }
+
+            // Rozhoz je dokončen (při vyčerpání MAX_TIEBREAK_ROUNDS rozhodne součet ok)
+            const fin = buildFinalRankingAndPots(players, step.nextGameState, step.useSumTiebreak);
+            const payoutUids = Object.keys(fin.winningsByUid).filter(uid => (Number(fin.winningsByUid[uid]) || 0) > 0);
             const winRank1Set = new Set(fin.winnerUids);
             const readUids = [...new Set([...payoutUids, ...fin.winnerUids])];
-            const uSnaps = await Promise.all(readUids.map(uid => tx.get(userDoc(uid))));
+            const uSnaps = await Promise.all(
+                readUids.map(uid => uid === myUid ? Promise.resolve(mySnap) : tx.get(userDoc(uid)))
+            );
 
             readUids.forEach((uid, idx) => {
                 const uSnap = uSnaps[idx];
                 if (!uSnap.exists()) return;
                 const uData = uSnap.data();
-                const won = fin.winningsByUid[uid] || 0;
+                const won = Math.max(0, Number(fin.winningsByUid[uid]) || 0);
                 tx.update(userDoc(uid), {
-                    credits: (uData.credits || 0) + won,
-                    wins: (uData.wins || 0) + (winRank1Set.has(uid) ? 1 : 0)
+                    credits: Math.max(0, Number(uData.credits) || 0) + won,
+                    wins: (Number(uData.wins) || 0) + (winRank1Set.has(uid) ? 1 : 0)
                 });
             });
 
@@ -1737,10 +2260,12 @@ export async function rollFarkleTiebreak() {
             tx.update(ref, {
                 status: 'round_end',
                 gameState: {
-                    ...nextGs,
+                    ...step.nextGameState,
                     ...createFarkleRoundEndMeta(),
                     phase: 'round_end',
                     activePlayerUid: null,
+                    bustId: null,
+                    bustAdvanceAt: null,
                     finalRanking: fin.finalRanking,
                     potResults: fin.potResults,
                     winnerUids: fin.winnerUids,
@@ -1749,7 +2274,12 @@ export async function rollFarkleTiebreak() {
                 },
                 chat
             });
+            return { status: 'ok' };
         });
+
+        if (result?.status === 'banned') {
+            showToast('Tvůj účet je zablokován.', 'error');
+        }
     } catch (err) {
         console.error('Chyba rozhozu Farkle:', err);
         showToast('Nepodařilo se hodit rozhoz.', 'error');
@@ -1759,9 +2289,10 @@ export async function rollFarkleTiebreak() {
 }
 window.rollFarkleTiebreak = rollFarkleTiebreak;
 
-// Voláno z js/room.js, pokud hráč opustí stůl uprostřed rozehraného Farkle (zůstávají >= 2 hráči)
-export async function handleFarklePlayerLeft(room, targetUid, remainingPlayers, chat) {
+// Synchronní přechod při odchodu hráče uprostřed rozehraného Farkle (voláno uvnitř transakce v js/room.js)
+export function buildFarkleLeaveTransition(room, targetUid, remainingPlayers, chat) {
     const gs = room.gameState || {};
+    const origPlayers = room.players || [];
     const remainingSet = new Set(remainingPlayers.map(p => p.uid));
 
     const updatedScores = { ...(gs.scores || {}) };
@@ -1778,28 +2309,14 @@ export async function handleFarklePlayerLeft(room, targetUid, remainingPlayers, 
         playedThisRound: updatedPlayed
     };
 
-    const payOutAndEnd = async (finalGs, useSumTiebreak = false) => {
+    const makeFinalizeResult = (finalGs, useSumTiebreak = false) => {
         const fin = buildFinalRankingAndPots(remainingPlayers, finalGs, useSumTiebreak);
-        const payoutUids = Object.keys(fin.winningsByUid).filter(uid => fin.winningsByUid[uid] > 0);
-        const winRank1Set = new Set(fin.winnerUids);
-        const allUids = [...new Set([...payoutUids, ...fin.winnerUids])];
-
-        await Promise.all(allUids.map(async (uid) => {
-            const uData = await readUser(uid);
-            if (!uData) return;
-            await writeUserUpdate(uid, {
-                credits: (uData.credits || 0) + (fin.winningsByUid[uid] || 0),
-                wins: (uData.wins || 0) + (winRank1Set.has(uid) ? 1 : 0)
-            });
-        }));
-
         const nextChat = [...chat, {
             sender: 'Systém',
             text: `${fin.summaryText} ${fin.potText}`,
             time: Date.now(),
             system: true
         }];
-
         return {
             status: 'round_end',
             gameState: {
@@ -1807,12 +2324,16 @@ export async function handleFarklePlayerLeft(room, targetUid, remainingPlayers, 
                 ...createFarkleRoundEndMeta(),
                 phase: 'round_end',
                 activePlayerUid: null,
+                bustId: null,
+                bustAdvanceAt: null,
                 finalRanking: fin.finalRanking,
                 potResults: fin.potResults,
                 winnerUids: fin.winnerUids,
                 summaryText: fin.summaryText
             },
-            chat: nextChat
+            chat: nextChat,
+            winningsByUid: fin.winningsByUid,
+            winnerUids: fin.winnerUids
         };
     };
 
@@ -1820,6 +2341,9 @@ export async function handleFarklePlayerLeft(room, targetUid, remainingPlayers, 
     if (gs.phase === 'tiebreak') {
         const tiebreakReachedUids = (gs.tiebreakReachedUids || []).filter(uid => remainingSet.has(uid));
         const tiebreakParticipants = (gs.tiebreakParticipants || []).filter(uid => remainingSet.has(uid));
+        const tiebreakGroupsPending = (gs.tiebreakGroupsPending || [])
+            .map(g => ({ uids: (Array.isArray(g?.uids) ? g.uids : []).filter(uid => remainingSet.has(uid)) }))
+            .filter(g => g.uids.length >= 2);
         const tiebreakRolls = { ...(gs.tiebreakRolls || {}) };
         delete tiebreakRolls[targetUid];
 
@@ -1827,49 +2351,82 @@ export async function handleFarklePlayerLeft(room, targetUid, remainingPlayers, 
             ...baseGs,
             tiebreakReachedUids,
             tiebreakParticipants,
+            tiebreakGroupsPending,
             tiebreakRolls
         };
 
         if (tiebreakReachedUids.length <= 1) {
-            return await payOutAndEnd(nextGs, false);
+            return makeFinalizeResult(nextGs, false);
         }
 
-        const nextUnrolled = tiebreakParticipants.find(uid => !tiebreakRolls[uid]);
-        if (nextUnrolled) {
-            return {
-                status: 'playing',
-                gameState: {
-                    ...nextGs,
-                    activePlayerUid: gs.activePlayerUid === targetUid ? nextUnrolled : gs.activePlayerUid
-                },
-                chat
-            };
+        if (tiebreakParticipants.length >= 2) {
+            const nextUnrolled = tiebreakParticipants.find(uid => !tiebreakRolls[uid]);
+            if (nextUnrolled) {
+                return {
+                    status: 'playing',
+                    gameState: {
+                        ...nextGs,
+                        activePlayerUid: gs.activePlayerUid === targetUid ? nextUnrolled : gs.activePlayerUid
+                    },
+                    chat,
+                    winningsByUid: null,
+                    winnerUids: []
+                };
+            }
         }
 
-        const tiedGroups = findTiedGroups(tiebreakReachedUids, gs.tiebreakScoresSeq || {});
-        if (tiedGroups.length > 0 && (gs.tiebreakLevel || 1) < MAX_TIEBREAK_ROUNDS) {
-            const nextGroup = tiedGroups[0];
-            return {
-                status: 'playing',
-                gameState: {
-                    ...nextGs,
-                    tiebreakParticipants: nextGroup,
-                    tiebreakGroupsPending: tiedGroups.slice(1).map(uids => ({ uids })),
-                    tiebreakLevel: (gs.tiebreakLevel || 1) + 1,
-                    tiebreakRolls: {},
-                    activePlayerUid: nextGroup[0]
-                },
-                chat
-            };
+        // Všichni zbývající v aktivní skupině dohodili nebo v ní zůstal nejvýše 1 hráč
+        const tiebreakHistory = [...(gs.tiebreakHistory || [])];
+        const recordedRolls = tiebreakParticipants
+            .filter(uid => Boolean(tiebreakRolls[uid]))
+            .map(uid => ({
+                uid,
+                nickname: getPlayerNick(remainingPlayers, uid),
+                dice: tiebreakRolls[uid].dice || [],
+                score: tiebreakRolls[uid].score || 0,
+                label: tiebreakRolls[uid].label || 'Nic (0 b.)',
+                sum: tiebreakRolls[uid].sum || 0
+            }));
+        if (recordedRolls.length > 0) {
+            tiebreakHistory.push({
+                level: gs.tiebreakLevel || 1,
+                rolls: recordedRolls
+            });
         }
-        return await payOutAndEnd(nextGs, tiedGroups.length > 0);
+
+        const step = resolveTiebreakStep(
+            remainingPlayers,
+            nextGs,
+            tiebreakRolls,
+            { ...(gs.tiebreakScoresSeq || {}) },
+            { ...(gs.tiebreakSumSeq || {}) },
+            tiebreakHistory,
+            chat
+        );
+
+        if (step.finalize) {
+            return makeFinalizeResult(step.nextGameState, step.useSumTiebreak);
+        }
+
+        return {
+            status: 'playing',
+            gameState: step.nextGameState,
+            chat,
+            winningsByUid: null,
+            winnerUids: []
+        };
     }
 
-    // Odchod během normální hry
+    // Odchod během normální hry (zachováme pořadí tahů podle původního seznamu hráčů)
     const playedSet = new Set(updatedPlayed);
-    const nextUnplayed = remainingPlayers.find(p => !playedSet.has(p.uid));
+    const unavailableSet = new Set([
+        ...playedSet,
+        ...origPlayers.filter(p => !remainingSet.has(p.uid)).map(p => p.uid)
+    ]);
+    const nextFromOrig = pickNextUnplayedUid(origPlayers, targetUid, unavailableSet);
+    const nextUnplayedUid = nextFromOrig || remainingPlayers.find(p => !playedSet.has(p.uid))?.uid || null;
 
-    if (!nextUnplayed) {
+    if (!nextUnplayedUid) {
         if (gs.finalRoundActive) {
             const reached = remainingPlayers.filter(p => (updatedScores[p.uid] || 0) >= (gs.targetScore || FARKLE_TARGET));
             if (reached.length >= 2) {
@@ -1884,15 +2441,18 @@ export async function handleFarklePlayerLeft(room, targetUid, remainingPlayers, 
                         tiebreakReachedUids: reachedUids,
                         tiebreakGroupsPending: [],
                         tiebreakLevel: 1,
+                        tiebreakGroupRound: 1,
                         tiebreakRolls: {},
                         tiebreakScoresSeq: {},
                         tiebreakSumSeq: {},
                         tiebreakHistory: []
                     },
-                    chat
+                    chat,
+                    winningsByUid: null,
+                    winnerUids: []
                 };
             }
-            return await payOutAndEnd(baseGs, false);
+            return makeFinalizeResult(baseGs, false);
         }
 
         return {
@@ -1903,7 +2463,9 @@ export async function handleFarklePlayerLeft(room, targetUid, remainingPlayers, 
                 roundNumber: (gs.roundNumber || 1) + 1,
                 playedThisRound: []
             },
-            chat
+            chat,
+            winningsByUid: null,
+            winnerUids: []
         };
     }
 
@@ -1912,16 +2474,20 @@ export async function handleFarklePlayerLeft(room, targetUid, remainingPlayers, 
             status: 'playing',
             gameState: {
                 ...baseGs,
-                ...createCleanTurnFields(nextUnplayed.uid),
+                ...createCleanTurnFields(nextUnplayedUid),
                 lastTurnSummary: 'Hráč na tahu opustil stůl — pokračuje další hráč.'
             },
-            chat
+            chat,
+            winningsByUid: null,
+            winnerUids: []
         };
     }
 
     return {
         status: 'playing',
         gameState: baseGs,
-        chat
+        chat,
+        winningsByUid: null,
+        winnerUids: []
     };
 }
