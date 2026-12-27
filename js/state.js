@@ -104,7 +104,9 @@ export function normalizeSlotBet(bet) {
 
 export function getSlotSymbolPayout(symbolId, bet = 2) {
     const safeBet = normalizeSlotBet(bet);
-    const sym = SLOT_SYMBOL_MAP[symbolId];
+    const sym = Object.prototype.hasOwnProperty.call(SLOT_SYMBOL_MAP, symbolId)
+        ? SLOT_SYMBOL_MAP[symbolId]
+        : null;
     if (!sym) return safeBet === 5 ? 10 : 5;
     return safeBet === 5 ? sym.win5 : sym.baseWin;
 }
@@ -124,6 +126,12 @@ export const DEFAULT_SLOT_GRID = [
     ['bell', 'seven', 'grape']
 ];
 
+function isValidSlotGridColumn(col) {
+    return Array.isArray(col)
+        && col.length === 3
+        && col.every(id => typeof id === 'string' && Object.prototype.hasOwnProperty.call(SLOT_SYMBOL_MAP, id));
+}
+
 // Převede 3×3 pole válců na objekt kompatibilní s Firestore (bez vnořených polí)
 export function serializeSlotGrid(grid) {
     const safe = deserializeSlotGrid(grid);
@@ -136,18 +144,14 @@ export function serializeSlotGrid(grid) {
 
 // Převede mřížku z Firestore (objekt col0/col1/col2) zpět na 3×3 pole pro herní logiku
 export function deserializeSlotGrid(rawGrid) {
-    if (Array.isArray(rawGrid) && rawGrid.length === 3 && rawGrid.every(col => Array.isArray(col) && col.length === 3)) {
+    if (Array.isArray(rawGrid) && rawGrid.length === 3 && rawGrid.every(isValidSlotGridColumn)) {
         return rawGrid.map(col => [...col]);
     }
     if (rawGrid && typeof rawGrid === 'object') {
         const c0 = rawGrid.col0 ?? rawGrid[0];
         const c1 = rawGrid.col1 ?? rawGrid[1];
         const c2 = rawGrid.col2 ?? rawGrid[2];
-        if (
-            Array.isArray(c0) && c0.length === 3 &&
-            Array.isArray(c1) && c1.length === 3 &&
-            Array.isArray(c2) && c2.length === 3
-        ) {
+        if (isValidSlotGridColumn(c0) && isValidSlotGridColumn(c1) && isValidSlotGridColumn(c2)) {
             return [[...c0], [...c1], [...c2]];
         }
     }
@@ -177,10 +181,11 @@ export function createDefaultSlotState(bet = 2) {
 
 export function createDefaultTableData(cfg) {
     if (cfg.gameType === 'automat') {
+        const safeBet = normalizeSlotBet(cfg.defaultBet);
         return {
             name: cfg.name,
             gameType: 'automat',
-            bet: cfg.defaultBet,
+            bet: safeBet,
             rtpPercent: 80,
             totalIn: 0,
             totalOut: 0,
@@ -190,7 +195,7 @@ export function createDefaultTableData(cfg) {
             players: [],
             spectators: [],
             gameState: null,
-            slotState: createDefaultSlotState(cfg.defaultBet),
+            slotState: createDefaultSlotState(safeBet),
             chat: [{
                 sender: 'Systém',
                 text: 'Vítejte u Výherního automatu! Hrát může vždy 1 hráč, ostatní mohou sledovat živě.',
@@ -203,7 +208,7 @@ export function createDefaultTableData(cfg) {
     const base = {
         name: cfg.name,
         gameType: cfg.gameType,
-        bet: cfg.defaultBet,
+        bet: cfg.gameType === 'kostky' ? normalizeFarkleBet(cfg.defaultBet) : cfg.defaultBet,
         hostUid: null,
         status: 'waiting',
         pot: 0,
@@ -220,6 +225,7 @@ export function createDefaultTableData(cfg) {
     };
     if (cfg.gameType === 'kostky') {
         base.playerBets = {};
+        base.readyUids = [];
     }
     return base;
 }
