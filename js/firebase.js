@@ -1,4 +1,4 @@
-import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
 import {
     getAuth,
     createUserWithEmailAndPassword,
@@ -29,8 +29,9 @@ const firebaseConfig = {
     measurementId: "G-SFWDQVX13H"
 };
 
-export const app = initializeApp(firebaseConfig);
+export const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 export const auth = getAuth(app);
+auth.languageCode = 'cs';
 export const db = getFirestore(app);
 
 // Re-export funkcí ze stejné verze Firebase SDK pro ostatní moduly
@@ -50,32 +51,48 @@ export {
     runTransaction
 };
 
+function assertValidDocId(value, label) {
+    if (typeof value !== 'string' || !value.trim() || value.includes('/') || value === '.' || value === '..') {
+        throw new Error(`Neplatné ID (${label}): očekává se neprázdný řetězec bez znaku "/".`);
+    }
+    return value;
+}
+
+function assertPlainPayload(payload, label) {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+        throw new TypeError(`Neplatná data pro zápis (${label}): očekává se objekt.`);
+    }
+    return payload;
+}
+
 // Odkazy na kolekce a dokumenty
 export const usersCol = () => collection(db, 'users');
-export const userDoc = (uid) => doc(db, 'users', uid);
+export const userDoc = (uid) => doc(db, 'users', assertValidDocId(uid, 'user'));
 export const roomsCol = () => collection(db, 'rooms');
-export const roomDoc = (roomId) => doc(db, 'rooms', roomId);
+export const roomDoc = (roomId) => doc(db, 'rooms', assertValidDocId(roomId, 'room'));
 export const adminsCol = () => collection(db, 'admins');
 
 // Pomocné funkce pro čtení a zápis
 export async function readRoom(tableId) {
     const snap = await getDoc(roomDoc(tableId));
-    return snap.exists() ? { id: snap.id, ...snap.data() } : null;
+    return snap.exists() ? { ...snap.data(), id: snap.id } : null;
 }
 
-export function writeRoomUpdate(tableId, payload) {
+export async function writeRoomUpdate(tableId, payload) {
+    assertPlainPayload(payload, 'room');
     return updateDoc(roomDoc(tableId), payload);
 }
 
-export function writeUserUpdate(uid, payload) {
+export async function writeUserUpdate(uid, payload) {
+    assertPlainPayload(payload, 'user');
     return updateDoc(userDoc(uid), payload);
 }
 
-export function deleteUserRecord(uid) {
+export async function deleteUserRecord(uid) {
     return deleteDoc(userDoc(uid));
 }
 
 export async function readUser(uid) {
     const snap = await getDoc(userDoc(uid));
-    return snap.exists() ? { uid: snap.id, ...snap.data() } : null;
+    return snap.exists() ? { ...snap.data(), uid: snap.id } : null;
 }
