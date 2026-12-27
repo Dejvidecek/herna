@@ -19,6 +19,8 @@ import {
 } from '../state.js';
 import { escapeHtml, showToast } from '../utils.js';
 import { leaveRoomLocal } from '../room.js';
+import { startPresenceHeartbeat, stopPresenceHeartbeat } from '../presence.js';
+import { recordChallengeEvent, applyChallengeEventToUserData } from '../challenges.js';
 
 // Všechny platné kombinace 2 a 3 linií stejného symbolu (bez vzniku nechtěné další linie)
 const SLOT_TWO_LINE_COMBOS = [
@@ -753,6 +755,9 @@ export function openSlotView() {
         }
 
         state.currentRoomData = data;
+        const amSeated = (data.players || []).some(p => p?.uid === state.currentUser?.uid);
+        if (amSeated) startPresenceHeartbeat('table_automat');
+        else stopPresenceHeartbeat();
         const slot = data.slotState || createDefaultSlotState(normalizeSlotBet(data.bet));
 
         // Animace otočení karty v Riziku: po výhře ji chvíli ukážeme a pak otočíme zpět
@@ -1732,9 +1737,15 @@ export async function spinSlot() {
                 statusText = 'Tentokrát bez výhry.';
             }
 
+            let cs = applyChallengeEventToUserData(uData, 'slot_spin', 1);
+            if (outcome.totalWin > 0) {
+                cs = applyChallengeEventToUserData({ ...uData, challengeState: cs }, 'slot_win', 1);
+            }
+            cs = applyChallengeEventToUserData({ ...uData, challengeState: cs }, 'play_game', 1);
             tx.update(uRef, {
                 credits: currentCredits - bet,
-                gamesPlayed: (Number(uData.gamesPlayed) || 0) + 1
+                gamesPlayed: (Number(uData.gamesPlayed) || 0) + 1,
+                challengeState: cs
             });
             tx.update(ref, {
                 bet,

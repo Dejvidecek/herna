@@ -1,6 +1,15 @@
 import { db, runTransaction, roomDoc, userDoc } from '../firebase.js';
 import { state, FARKLE_TARGET } from '../state.js';
-import { escapeHtml, escapeJsAttr, renderDiceSVG, showToast } from '../utils.js';
+import { escapeHtml, escapeJsAttr, renderDiceSVG, getPlayerDiceSkin, showToast } from '../utils.js';
+import { recordChallengeEvent, applyChallengeEventToUserData } from '../challenges.js';
+import { finalizeDuelMatch } from '../duels.js';
+
+
+function diceSvgForUid(uid, value, animate = false, sizeClass = 'w-11 h-11 sm:w-14 sm:h-14') {
+    const skin = getPlayerDiceSkin(uid, 'kostky');
+    return renderDiceSVG(value, animate, sizeClass, skin);
+}
+
 import { renderHostPreGameControls } from '../room.js';
 
 const MAX_TIEBREAK_ROUNDS = 5;
@@ -314,6 +323,7 @@ async function advanceFarkleBust(tableId, expectedBustId, fallbackMeta) {
             const bustedNick = getPlayerNick(players, bustedUid);
             const chat = [...(latest.chat || []).slice(-38)];
             const lastTurnSummary = `💥 ${bustedNick} zapsal 0 bodů (nic nepadlo).`;
+            if (bustedUid) recordChallengeEvent(bustedUid, 'farkle_bust', 1).catch(() => {});
             const updatedScores = { ...(gs.scores || {}) };
 
             const transition = computePostTurnTransition(players, gs, bustedUid, updatedScores, lastTurnSummary, chat);
@@ -330,10 +340,26 @@ async function advanceFarkleBust(tableId, expectedBustId, fallbackMeta) {
                     if (!uSnap.exists()) return;
                     const uData = uSnap.data();
                     const won = fin.winningsByUid[uid] || 0;
-                    tx.update(userDoc(uid), {
-                        credits: (uData.credits || 0) + won,
-                        wins: (uData.wins || 0) + (winRank1Set.has(uid) ? 1 : 0)
-                    });
+                    const nextCs = applyChallengeEventToUserData(
+                        uData,
+                        winRank1Set.has(uid) ? 'farkle_win' : 'play_game',
+                        1
+                    );
+                    // play_game always, farkle_win for winners (already applied once above for winners)
+                    if (winRank1Set.has(uid)) {
+                        // also count play_game
+                        const cs2 = applyChallengeEventToUserData({ ...uData, challengeState: nextCs }, 'play_game', 1);
+                        tx.update(userDoc(uid), {
+                            credits: (uData.credits || 0) + won,
+                            wins: (uData.wins || 0) + 1,
+                            challengeState: cs2
+                        });
+                    } else {
+                        tx.update(userDoc(uid), {
+                            credits: (uData.credits || 0) + won,
+                            challengeState: nextCs
+                        });
+                    }
                 });
 
                 transition.chat.push({
@@ -1373,7 +1399,7 @@ export function renderKostkyTable(room, isPlayer, isHost) {
                     </div>
                     <div class="flex items-center justify-center gap-1.5 flex-wrap min-h-[46px]">
                         ${r
-                            ? r.dice.map(d => renderDiceSVG(d, isJustRolled, 'w-10 h-10 sm:w-11 sm:h-11')).join('')
+                            ? r.dice.map(d => diceSvgForUid(r.uid || gs.activePlayerUid, d, isJustRolled, 'w-10 h-10 sm:w-11 sm:h-11')).join('')
                             : `<span class="text-xs text-emerald-200/50 italic">Zatím nehodil rozhoz</span>`}
                     </div>
                     ${r ? `<p class="text-[11px] text-emerald-200/80 text-center mt-1.5">${escapeHtml(r.label)}</p>` : ''}
@@ -1495,7 +1521,7 @@ export function renderKostkyTable(room, isPlayer, isHost) {
                     style="${transformStyle}"
                     class="absolute rounded-xl transition-all duration-150 focus:outline-none ${ringCls}"
                     title="${canClick ? 'Kliknutím vybrat / odebrat kostku' : isSelected ? 'Označená kostka' : ''}">
-                    ${renderDiceSVG(d.value, shouldAnimateDice, 'w-11 h-11 sm:w-14 sm:h-14')}
+                    ${diceSvgForUid(gs.activePlayerUid, d.value, shouldAnimateDice, 'w-11 h-11 sm:w-14 sm:h-14')}
                     ${isSelected ? `<span class="absolute -top-2 -right-2 w-5 h-5 rounded-full bg-amber-400 text-slate-950 font-black text-[11px] flex items-center justify-center shadow">✓</span>` : ''}
                 </button>
             `;
@@ -1508,7 +1534,7 @@ export function renderKostkyTable(room, isPlayer, isHost) {
             <div class="flex items-center gap-1.5 flex-wrap">
                 <span class="text-slate-300 font-semibold">Bokem:</span>
                 ${keptDice.length > 0
-                    ? keptDice.map(kd => renderDiceSVG(kd.value, false, 'w-6 h-6 sm:w-7 sm:h-7')).join('')
+                    ? keptDice.map(kd => diceSvgForUid(gs.activePlayerUid, kd.value, false, 'w-6 h-6 sm:w-7 sm:h-7')).join('')
                     : `<span class="text-amber-200/80 italic">🔥 Horké kostky (reset na 6)</span>`}
             </div>
             <span class="font-black text-emerald-300 shrink-0">Mezisoučet: +${gs.turnTempScore || 0}</span>
@@ -1898,6 +1924,14 @@ export async function rollAgainFarkle() {
 
         if (result?.status === 'ok') {
             localSelectedIds = new Set();
+            // Hot dice challenge — pokud room ukazuje banner
+            const gsNow = state.currentRoomData?.gameState;
+            if (gsNow?.hotDiceBanner && state.currentUser?.uid) {
+                recordChallengeEvent(state.currentUser.uid, 'farkle_hot_dice', 1).catch(() => {});
+            }
+            if (gsNow && !gsNow.isBust && state.currentUser?.uid) {
+                recordChallengeEvent(state.currentUser.uid, 'farkle_score_kept', 1).catch(() => {});
+            }
         } else if (result?.status === 'banned') {
             showToast('Tvůj účet je zablokován.', 'error');
         }
@@ -1987,9 +2021,14 @@ export async function bankFarkleScore() {
                     if (!uSnap.exists()) return;
                     const uData = uSnap.data();
                     const won = Math.max(0, Number(fin.winningsByUid[uid]) || 0);
+                    let cs = applyChallengeEventToUserData(uData, 'play_game', 1);
+                    if (winRank1Set.has(uid)) {
+                        cs = applyChallengeEventToUserData({ ...uData, challengeState: cs }, 'farkle_win', 1);
+                    }
                     tx.update(userDoc(uid), {
                         credits: Math.max(0, Number(uData.credits) || 0) + won,
-                        wins: (Number(uData.wins) || 0) + (winRank1Set.has(uid) ? 1 : 0)
+                        wins: (Number(uData.wins) || 0) + (winRank1Set.has(uid) ? 1 : 0),
+                        challengeState: cs
                     });
                 });
 
@@ -2027,6 +2066,14 @@ export async function bankFarkleScore() {
 
         if (result?.status === 'ok') {
             localSelectedIds = new Set();
+            const roomAfter = state.currentRoomData;
+            if (roomAfter?.isDuel && roomAfter?.status === 'round_end') {
+                const gs = roomAfter.gameState || {};
+                finalizeDuelMatch(roomAfter, {
+                    winnerUids: gs.winnerUids || [],
+                    summaryText: gs.summaryText || 'Duel Farkle skončil.'
+                });
+            }
         } else if (result?.status === 'banned') {
             showToast('Tvůj účet je zablokován.', 'error');
         }
@@ -2245,9 +2292,16 @@ export async function rollFarkleTiebreak() {
                 const uData = uSnap.data();
                 const won = Math.max(0, Number(fin.winningsByUid[uid]) || 0);
                 tx.update(userDoc(uid), {
-                    credits: Math.max(0, Number(uData.credits) || 0) + won,
-                    wins: (Number(uData.wins) || 0) + (winRank1Set.has(uid) ? 1 : 0)
-                });
+                        credits: Math.max(0, Number(uData.credits) || 0) + won,
+                        wins: (Number(uData.wins) || 0) + (winRank1Set.has(uid) ? 1 : 0),
+                        challengeState: (() => {
+                            let cs = applyChallengeEventToUserData(uData, 'play_game', 1);
+                            if (winRank1Set.has(uid)) {
+                                cs = applyChallengeEventToUserData({ ...uData, challengeState: cs }, 'farkle_win', 1);
+                            }
+                            return cs;
+                        })()
+                    });
             });
 
             chat.push({
