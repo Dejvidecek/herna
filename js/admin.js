@@ -18,6 +18,10 @@ import { removePlayerFromTableById } from './room.js';
 
 const chatDeleteTargets = new Map();
 
+function usesPokerBets(gameType) {
+    return gameType === 'kostky' || gameType === 'machacek';
+}
+
 export function openAdminModal() {
     if (!state.isAdmin) {
         showToast('Přístup do Admin Panelu mají pouze správci.', 'error');
@@ -395,7 +399,7 @@ export function renderAdminTablesList() {
                                 ${statusLabel}
                             </div>
                             <p class="text-xs text-slate-400 mt-0.5">
-                                Sázka: <strong class="text-amber-300">${cfg.gameType === 'kostky' ? '2–20 (vlastní)' : bet} 🪙</strong>
+                                Sázka: <strong class="text-amber-300">${usesPokerBets(cfg.gameType) ? '2–20 (vlastní)' : bet} 🪙</strong>
                                 ${isSlot
                                     ? ` • Aktuální výhra: <strong class="text-amber-300">${pendingWin} 🪙</strong>`
                                     : ` • Bank: <strong class="text-amber-300">${pot} 🪙</strong>`}
@@ -810,15 +814,15 @@ export async function openAdminResetModal(tableId) {
 
     const pot = Number(room.pot) || 0;
     const players = Array.isArray(room.players) ? room.players : [];
-    const isActivePhase = room.status === 'playing' || room.status === 'round_end';
+    const isActivePhase = room.status === 'playing';
     const hasActivePot = isActivePhase && pot > 0 && players.length > 0;
-    const hasKostkyBets = room.gameType === 'kostky' && Boolean(room.gameState?.bets && typeof room.gameState.bets === 'object');
+    const hasPokerBets = usesPokerBets(room.gameType) && Boolean(room.gameState?.bets && typeof room.gameState.bets === 'object');
 
     openAdminActionModal({
         title: `🔄 Resetovat stůl: ${room.name || tableId}`,
         desc: 'Odebere všechny hráče i diváky ze stolu a připraví ho na nové kolo.',
         showCheckbox: hasActivePot,
-        checkboxLabel: hasKostkyBets
+        checkboxLabel: hasPokerBets
             ? `Vrátit sedícím hráčům jejich kryté sázky z banku (${pot} 🪙)`
             : `Rozdělit a vrátit aktuální bank (${pot} 🪙) sedícím hráčům`,
         checkboxChecked: true,
@@ -836,11 +840,11 @@ export async function openAdminResetModal(tableId) {
 
                 const latestPlayers = Array.isArray(latest.players) ? latest.players : [];
                 const latestPot = Number(latest.pot) || 0;
-                const latestActivePhase = latest.status === 'playing' || latest.status === 'round_end';
+                const latestActivePhase = latest.status === 'playing';
                 const latestActivePot = latestActivePhase && latestPot > 0 && latestPlayers.length > 0;
 
                 if (shouldRefund && latestActivePot) {
-                    const latestBetsMap = (latest.gameType === 'kostky' && latest.gameState?.bets && typeof latest.gameState.bets === 'object')
+                    const latestBetsMap = (usesPokerBets(latest.gameType) && latest.gameState?.bets && typeof latest.gameState.bets === 'object')
                         ? latest.gameState.bets
                         : null;
                     const base = Math.floor(latestPot / latestPlayers.length);
@@ -883,7 +887,7 @@ export async function openAdminResetModal(tableId) {
                     spectators: [],
                     hostUid: null,
                     gameState: null,
-                    ...(latest.gameType === 'kostky' ? { playerBets: {}, readyUids: [] } : {}),
+                    ...(usesPokerBets(latest.gameType) ? { playerBets: {}, readyUids: [] } : {}),
                     chat
                 });
             });
