@@ -2,7 +2,8 @@ import { state, AVATARS, MACHACEK_ORDER } from './state.js';
 import {
     renderStyledDiceSVG,
     getNameplateStyles,
-    getUserEquippedDiceSkin
+    getUserEquippedDiceSkin,
+    resolveUserCustomization
 } from './catalog.js';
 
 export function escapeHtml(str) {
@@ -115,7 +116,7 @@ export function renderStyledName(userOrUid, fallbackName = 'Hráč') {
         ? getUserByUid(userOrUid)
         : (userOrUid?.uid ? getUserByUid(userOrUid.uid, userOrUid) : userOrUid);
     const name = escapeHtml(userObj?.nickname || fallbackName);
-    const np = getNameplateStyles(userObj?.customization);
+    const np = getNameplateStyles(resolveUserCustomization(userObj));
     const badge = np.badgeEmoji ? ` <span class="align-middle" aria-hidden="true">${escapeHtml(np.badgeEmoji)}</span>` : '';
     return `<span style="${np.textStyle}">${name}</span>${badge}`;
 }
@@ -131,7 +132,7 @@ export function renderPlayerNameplate(userOrUid, {
 } = {}) {
     const uid = typeof userOrUid === 'string' ? userOrUid : userOrUid?.uid;
     const userObj = getUserByUid(uid, typeof userOrUid === 'object' ? userOrUid : null);
-    const np = getNameplateStyles(userObj?.customization);
+    const np = getNameplateStyles(resolveUserCustomization(userObj));
     const avatar = escapeHtml(userObj?.avatar || fallbackAvatar);
     const name = escapeHtml(userObj?.nickname || fallbackName);
     const isAdmin = Boolean(showAdminShield && uid && state.adminUids?.has(uid));

@@ -217,6 +217,13 @@ export function resolveUserCustomization(userProfile) {
     };
 }
 
+/** Vybavený skin kostek pro danou hru (kostky / machacek). */
+export function getUserEquippedDiceSkin(userProfile, gameType = 'kostky') {
+    const resolved = resolveUserCustomization(userProfile);
+    const skin = resolved?.games?.[gameType]?.diceSkin;
+    return skin || DEFAULT_CUSTOMIZATION.games?.[gameType]?.diceSkin || 'dice_classic';
+}
+
 export function getNameplateStyles(customization) {
     const bg = SHOP_ITEM_MAP[customization?.nameplateBg] || SHOP_ITEM_MAP.bg_default;
     const color = SHOP_ITEM_MAP[customization?.nameColor] || SHOP_ITEM_MAP.color_default;
