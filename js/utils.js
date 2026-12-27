@@ -9,6 +9,16 @@ export function escapeHtml(str) {
         .replace(/'/g, '&#39;');
 }
 
+export function escapeJsAttr(str) {
+    return escapeHtml(
+        String(str ?? '')
+            .replace(/\\/g, '\\\\')
+            .replace(/'/g, "\\'")
+            .replace(/\r/g, '\\r')
+            .replace(/\n/g, '\\n')
+    );
+}
+
 export function getTodayStr() {
     const now = new Date();
     const y = now.getFullYear();
@@ -95,17 +105,19 @@ export function getMachacekRank(val) {
 }
 
 export function getMachacekLabel(val) {
+    if (val === null || val === undefined || val === '') return '—';
     const n = Number(val);
+    if (!Number.isFinite(n)) return '—';
     if (n === 21) return '21 (MACHÁČEK!)';
     const tens = Math.floor(n / 10);
     const ones = n % 10;
-    if (tens === ones) return `${n} (Indián ${ones})`;
+    if (getMachacekRank(n) !== -1 && tens === ones) return `${n} (Indián ${ones})`;
     return String(n);
 }
 
 export function togglePasswordVisibility(inputId, btn) {
     const input = document.getElementById(inputId);
-    if (!input) return;
+    if (!input || !btn) return;
     if (input.type === 'password') {
         input.type = 'text';
         btn.textContent = '🙈';
@@ -119,17 +131,20 @@ window.togglePasswordVisibility = togglePasswordVisibility;
 export function renderAvatarPicker(containerId, activeAvatar, onSelect) {
     const container = document.getElementById(containerId);
     if (!container) return;
-    container.innerHTML = AVATARS.map(av => `
-        <button type="button" data-avatar="${av}"
-            class="h-10 rounded-xl text-xl flex items-center justify-center border transition ${av === activeAvatar
-                ? 'bg-amber-500/25 border-amber-400 scale-105'
-                : 'bg-slate-950 border-slate-800 hover:border-slate-600'}">
-            ${av}
-        </button>
-    `).join('');
+    container.innerHTML = AVATARS.map(av => {
+        const safeAv = escapeHtml(av);
+        return `
+            <button type="button" data-avatar="${safeAv}"
+                class="h-10 rounded-xl text-xl flex items-center justify-center border transition ${av === activeAvatar
+                    ? 'bg-amber-500/25 border-amber-400 scale-105'
+                    : 'bg-slate-950 border-slate-800 hover:border-slate-600'}">
+                ${safeAv}
+            </button>
+        `;
+    }).join('');
     container.querySelectorAll('button').forEach(btn => {
         btn.addEventListener('click', () => {
-            onSelect(btn.dataset.avatar);
+            if (typeof onSelect === 'function') onSelect(btn.dataset.avatar);
             renderAvatarPicker(containerId, btn.dataset.avatar, onSelect);
         });
     });
