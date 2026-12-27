@@ -1,7 +1,9 @@
 import { db, runTransaction, roomDoc, userDoc } from './firebase.js';
 import { state, FIXED_TABLES_CONFIG, createDefaultTableData } from './state.js';
-import { escapeHtml, getTodayStr, updateDailyRewardButton, showToast } from './utils.js';
+import { escapeHtml, getTodayStr, updateDailyRewardButton, showToast, renderPlayerNameplate } from './utils.js';
 import { renderSlotRoomUI } from './games/automat.js';
+import { applyChallengeEventToUserData } from './challenges.js';
+import { sweepStaleSeatsInAllRooms } from './presence.js';
 
 export async function ensureFixedTablesExist() {
     await Promise.all(FIXED_TABLES_CONFIG.map(async (cfg) => {
@@ -73,9 +75,11 @@ export async function claimDailyReward() {
             if (data.lastDailyClaim === today) return { status: 'already' };
 
             const newCredits = (Number(data.credits) || 0) + 10;
+            const cs = applyChallengeEventToUserData(data, 'daily_claim', 1);
             tx.update(ref, {
                 credits: newCredits,
-                lastDailyClaim: today
+                lastDailyClaim: today,
+                challengeState: cs
             });
             return { status: 'claimed' };
         });
@@ -128,6 +132,12 @@ export function renderLeaderboard(users) {
                     ? '🥉'
                     : `<span class="text-slate-500 font-bold w-5 text-center">${idx + 1}.</span>`;
 
+        const duelBtn = (!isMe && state.currentUser)
+            ? `<button type="button" onclick="openDuelChallengeModal('${escapeHtml(u.uid)}')"
+                    class="shrink-0 px-2 py-1 rounded-lg text-[10px] font-bold bg-rose-900/40 border border-rose-600/40 text-rose-200 hover:bg-rose-800/60 transition"
+                    title="Vyzvat na duel">⚔️</button>`
+            : '';
+
         return `
             <div class="px-4 py-3 flex items-center justify-between gap-2 ${isMe ? 'bg-emerald-950/40' : ''}">
                 <div class="flex items-center gap-2.5 min-w-0">
@@ -142,8 +152,11 @@ export function renderLeaderboard(users) {
                         <p class="text-[11px] text-slate-400">Výher: ${wins} • Her: ${gamesPlayed}</p>
                     </div>
                 </div>
-                <div class="shrink-0 px-2.5 py-1 rounded-lg bg-slate-950 border border-amber-500/30 text-amber-300 font-extrabold text-xs">
-                    🪙 ${credits}
+                <div class="flex items-center gap-1.5 shrink-0">
+                    ${duelBtn}
+                    <div class="px-2.5 py-1 rounded-lg bg-slate-950 border border-amber-500/30 text-amber-300 font-extrabold text-xs">
+                        🪙 ${credits}
+                    </div>
                 </div>
             </div>
         `;

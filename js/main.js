@@ -34,6 +34,14 @@ import {
     adminClearChat,
     closeAdminActionModal
 } from './admin.js';
+import { openShopModal, closeShopModal, renderProfileCustomizationFolders } from './shop.js';
+import { openChallengesModal, closeChallengesModal } from './challenges.js';
+import {
+    openDuelChallengeModal,
+    closeDuelChallengeModal,
+    sendDuelChallenge,
+    renderProfileMatchHistory
+} from './duels.js';
 
 let isRegistering = false;
 
@@ -101,6 +109,8 @@ function openProfileModal() {
     renderAvatarPicker('profile-avatar-picker', state.profileSelectedAvatar, (av) => {
         state.profileSelectedAvatar = av;
     });
+    try { renderProfileCustomizationFolders(); } catch (e) { console.error(e); }
+    try { renderProfileMatchHistory(); } catch (e) { console.error(e); }
     modal.classList.remove('hidden');
 }
 
@@ -265,6 +275,8 @@ function initUIEvents() {
     });
     document.getElementById('open-admin-btn')?.addEventListener('click', () => openAdminModal());
     document.getElementById('daily-reward-btn')?.addEventListener('click', () => claimDailyReward());
+    document.getElementById('open-shop-btn')?.addEventListener('click', () => openShopModal());
+    document.getElementById('open-challenges-btn')?.addEventListener('click', () => openChallengesModal());
     document.getElementById('open-profile-btn')?.addEventListener('click', () => openProfileModal());
     document.getElementById('logout-btn')?.addEventListener('click', () => performLogout());
     document.getElementById('banned-logout-btn')?.addEventListener('click', () => performLogout(null));
@@ -328,6 +340,26 @@ function initUIEvents() {
                 saveBtn.textContent = origText;
             }
         }
+    });
+
+    // Daily Shop
+    document.getElementById('close-shop-modal')?.addEventListener('click', () => closeShopModal());
+    document.getElementById('shop-modal')?.addEventListener('click', (e) => {
+        if (e.target.id === 'shop-modal') closeShopModal();
+    });
+
+    // Challenges
+    document.getElementById('close-challenges-modal')?.addEventListener('click', () => closeChallengesModal());
+    document.getElementById('challenges-modal')?.addEventListener('click', (e) => {
+        if (e.target.id === 'challenges-modal') closeChallengesModal();
+    });
+
+    // Duel challenge modal
+    document.getElementById('close-duel-challenge-modal')?.addEventListener('click', () => closeDuelChallengeModal());
+    document.getElementById('cancel-duel-challenge-btn')?.addEventListener('click', () => closeDuelChallengeModal());
+    document.getElementById('confirm-duel-challenge-btn')?.addEventListener('click', () => sendDuelChallenge());
+    document.getElementById('duel-challenge-modal')?.addEventListener('click', (e) => {
+        if (e.target.id === 'duel-challenge-modal') closeDuelChallengeModal();
     });
 
     // Admin Modal

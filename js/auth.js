@@ -22,6 +22,8 @@ import {
 import { leaveRoomLocal, leaveRoom, renderRoomUI } from './room.js';
 import { clearSlotAnimTimers, renderSlotRoomUI } from './games/automat.js';
 import { closeAdminModal, refreshAdminPanelIfOpen } from './admin.js';
+import { startDuelListeners, stopDuelListeners } from './duels.js';
+import { initPresenceListeners, sweepStaleSeatsInAllRooms } from './presence.js';
 
 let authSessionGen = 0;
 let isLoggingOut = false;
@@ -30,6 +32,7 @@ function stopFirestoreListeners() {
     if (state.unsubscribeUsers) { state.unsubscribeUsers(); state.unsubscribeUsers = null; }
     if (state.unsubscribeRooms) { state.unsubscribeRooms(); state.unsubscribeRooms = null; }
     if (state.unsubscribeAdmins) { state.unsubscribeAdmins(); state.unsubscribeAdmins = null; }
+    stopDuelListeners();
 }
 
 function closeTransientModals() {
@@ -37,6 +40,9 @@ function closeTransientModals() {
     state.pendingAdminConfirmHandler = null;
     document.getElementById('admin-action-modal')?.classList.add('hidden');
     document.getElementById('profile-modal')?.classList.add('hidden');
+    document.getElementById('shop-modal')?.classList.add('hidden');
+    document.getElementById('challenges-modal')?.classList.add('hidden');
+    document.getElementById('duel-challenge-modal')?.classList.add('hidden');
 }
 
 export function switchAuthTab(tab) {
@@ -202,6 +208,8 @@ export async function handleSignedInUser(fbUser) {
         updateHeaderUI();
         startRealtimeListeners();
         startMidnightCountdown();
+        initPresenceListeners();
+        startDuelListeners();
     } catch (err) {
         if (myGen !== authSessionGen) return;
         console.error('Chyba načtení profilu:', err);
@@ -363,9 +371,16 @@ export function startRealtimeListeners() {
         if (isLoggingOut || myGen !== authSessionGen) return;
 
         state.fixedTablesMap = {};
+        const allRooms = {};
         snapshot.forEach(docSnap => {
-            state.fixedTablesMap[docSnap.id] = { ...docSnap.data(), id: docSnap.id };
+            const room = { ...docSnap.data(), id: docSnap.id };
+            allRooms[docSnap.id] = room;
+            // Privátní duelové stoly nepatří do lobby mřížky pevných stolů
+            if (!room.isPrivate) {
+                state.fixedTablesMap[docSnap.id] = room;
+            }
         });
+        sweepStaleSeatsInAllRooms(allRooms);
         renderFixedTables();
         refreshAdminPanelIfOpen();
     }, (err) => console.error('Chyba listeneru stolů:', err));
