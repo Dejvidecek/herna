@@ -24,11 +24,20 @@ import {
     clearFarkleRoundEndTimer,
     createFarkleRoundEndMeta
 } from './games/kostky.js';
-import { renderMachacekTable } from './games/machacek.js';
+import {
+    renderMachacekTable,
+    buildMachacekLeaveTransition,
+    clearMachacekRoundEndTimer,
+    createMachacekRoundEndMeta
+} from './games/machacek.js';
 import { openSlotView, clearSlotAnimTimers } from './games/automat.js';
 
 let lastRoomChatKey = '';
 const roomChatDeleteTargets = new Map();
+
+function isPokerBettingGame(gameType) {
+    return gameType === 'kostky' || gameType === 'machacek';
+}
 
 // Vrací největší sázku z FARKLE_BETS <= kredity hráče (0 pokud má méně než 2)
 export function getPlannedFarkleBet(rawBet, credits) {
@@ -103,23 +112,24 @@ export function computeFarkleSidePots(betsMap, activePlayerUids = null) {
     return pots;
 }
 
-// Atomické spuštění Farkle uvnitř existující Firestore transakce (všechna čtení před zápisy)
-async function tryStartFarkleInTx(tx, ref, latest, prefetchedSnaps = {}) {
-    const seated = latest.players || [];
+// Atomické spuštění Farkle nebo Macháčka s pokerovými sázkami uvnitř existující Firestore transakce
+async function tryStartPokerTableInTx(tx, ref, latest, prefetchedSnaps = {}) {
+    const isFarkle = latest.gameType === 'kostky';
+    const seated = Array.isArray(latest.players) ? latest.players : [];
     const profileSnaps = await Promise.all(
         seated.map(p => prefetchedSnaps[p.uid] ? Promise.resolve(prefetchedSnaps[p.uid]) : tx.get(userDoc(p.uid)))
     );
 
     const eligiblePlayers = [];
-    const movedToSpec = [...(latest.spectators || [])];
-    const chat = [...(latest.chat || []).slice(-34)];
+    const movedToSpec = [...(Array.isArray(latest.spectators) ? latest.spectators : [])];
+    const chat = [...(Array.isArray(latest.chat) ? latest.chat : []).slice(-34)];
     const playerBets = { ...(latest.playerBets || {}) };
     const requestedBets = {};
 
     seated.forEach((p, idx) => {
         const uSnap = profileSnaps[idx];
         const uData = uSnap.exists() ? uSnap.data() : null;
-        const credits = uData?.credits || 0;
+        const credits = Math.max(0, Number(uData?.credits) || 0);
 
         if (uData && !uData.banned && credits >= 2) {
             const rawBet = normalizeFarkleBet(playerBets[p.uid] ?? 2);
@@ -138,11 +148,11 @@ async function tryStartFarkleInTx(tx, ref, latest, prefetchedSnaps = {}) {
                 nickname: uData.nickname || p.nickname,
                 avatar: uData.avatar || p.avatar || '😎',
                 currentCredits: credits,
-                gamesPlayed: uData.gamesPlayed || 0
+                gamesPlayed: Number(uData.gamesPlayed) || 0
             });
         } else {
             delete playerBets[p.uid];
-            if (!movedToSpec.some(s => s.uid === p.uid)) {
+            if (!movedToSpec.some(s => s?.uid === p.uid)) {
                 movedToSpec.push({ uid: p.uid, nickname: p.nickname, avatar: p.avatar });
             }
             chat.push({
@@ -157,7 +167,7 @@ async function tryStartFarkleInTx(tx, ref, latest, prefetchedSnaps = {}) {
     if (eligiblePlayers.length < 2) {
         const cleanPlayers = eligiblePlayers.map(({ uid, nickname, avatar }) => ({ uid, nickname, avatar }));
         const eligibleUidSet = new Set(cleanPlayers.map(p => p.uid));
-        const nextReady = (latest.readyUids || []).filter(uid => eligibleUidSet.has(uid));
+        const nextReady = (Array.isArray(latest.readyUids) ? latest.readyUids : []).filter(uid => eligibleUidSet.has(uid));
         tx.update(ref, {
             players: cleanPlayers,
             spectators: movedToSpec,
@@ -168,7 +178,7 @@ async function tryStartFarkleInTx(tx, ref, latest, prefetchedSnaps = {}) {
         });
         return {
             started: false,
-            errorToast: "Ke spuštění hry musí mít alespoň 2 hráči minimálně 2 kredity!"
+            errorToast: 'Ke spuštění hry musí mít alespoň 2 hráči minimálně 2 kredity!'
         };
     }
 
@@ -187,7 +197,7 @@ async function tryStartFarkleInTx(tx, ref, latest, prefetchedSnaps = {}) {
     for (const p of eligiblePlayers) {
         const effBet = cappedBets[p.uid] || 0;
         tx.update(userDoc(p.uid), {
-            credits: p.currentCredits - effBet,
+            credits: Math.max(0, p.currentCredits - effBet),
             gamesPlayed: p.gamesPlayed + 1
         });
     }
@@ -195,55 +205,88 @@ async function tryStartFarkleInTx(tx, ref, latest, prefetchedSnaps = {}) {
     const pots = computeFarkleSidePots(cappedBets);
     const pot = pots.reduce((sum, pt) => sum + pt.amount, 0);
     const cleanPlayers = eligiblePlayers.map(({ uid, nickname, avatar }) => ({ uid, nickname, avatar }));
-    const scores = {};
-    cleanPlayers.forEach(p => { scores[p.uid] = 0; });
-
     const potSummary = pots.map(pt => `${pt.label}: ${pt.amount} 🪙`).join(', ');
-    chat.push({
-        sender: 'Systém',
-        text: `Farkle začal (cíl ${FARKLE_TARGET} bodů)! Celkem v banku: ${pot} 🪙 (${potSummary}).`,
-        time: Date.now(),
-        system: true
-    });
 
-    const gameState = {
-        phase: 'roll',
-        targetScore: FARKLE_TARGET,
-        bets: cappedBets,
-        pots,
-        roundNumber: 1,
-        activePlayerUid: cleanPlayers[0].uid,
-        scores,
-        playedThisRound: [],
-        finalRoundActive: false,
-        finalStarterUid: null,
+    let gameState;
+    if (isFarkle) {
+        const scores = {};
+        cleanPlayers.forEach(p => { scores[p.uid] = 0; });
 
-        turnTempScore: 0,
-        dice: [],
-        keptDice: [],
-        selectedDiceIds: [],
-        rollNumber: 0,
-        isBust: false,
-        bustMessage: '',
-        hotDiceBanner: false,
-        lastTurnSummary: '',
+        chat.push({
+            sender: 'Systém',
+            text: `Farkle začal (cíl ${FARKLE_TARGET} bodů)! Celkem v banku: ${pot} 🪙 (${potSummary}).`,
+            time: Date.now(),
+            system: true
+        });
 
-        tiebreakParticipants: [],
-        tiebreakReachedUids: [],
-        tiebreakGroupsPending: [],
-        tiebreakLevel: 0,
-        tiebreakGroupRound: 0,
-        tiebreakRolls: {},
-        tiebreakScoresSeq: {},
-        tiebreakSumSeq: {},
-        tiebreakRoundScores: {},
-        tiebreakHistory: [],
+        gameState = {
+            phase: 'roll',
+            targetScore: FARKLE_TARGET,
+            bets: cappedBets,
+            pots,
+            roundNumber: 1,
+            activePlayerUid: cleanPlayers[0].uid,
+            scores,
+            playedThisRound: [],
+            finalRoundActive: false,
+            finalStarterUid: null,
 
-        finalRanking: [],
-        potResults: [],
-        winnerUids: [],
-        summaryText: ''
-    };
+            turnTempScore: 0,
+            dice: [],
+            keptDice: [],
+            selectedDiceIds: [],
+            rollNumber: 0,
+            isBust: false,
+            bustMessage: '',
+            hotDiceBanner: false,
+            lastTurnSummary: '',
+
+            tiebreakParticipants: [],
+            tiebreakReachedUids: [],
+            tiebreakGroupsPending: [],
+            tiebreakLevel: 0,
+            tiebreakGroupRound: 0,
+            tiebreakRolls: {},
+            tiebreakScoresSeq: {},
+            tiebreakSumSeq: {},
+            tiebreakRoundScores: {},
+            tiebreakHistory: [],
+
+            finalRanking: [],
+            potResults: [],
+            winnerUids: [],
+            summaryText: ''
+        };
+    } else {
+        chat.push({
+            sender: 'Systém',
+            text: `Macháček začal! Celkem v banku: ${pot} 🪙 (${potSummary}). Začíná ${cleanPlayers[0].nickname}.`,
+            time: Date.now(),
+            system: true
+        });
+
+        gameState = {
+            phase: 'roll',
+            bets: cappedBets,
+            pots,
+            roundNumber: 1,
+            rollSeq: 0,
+            aliveUids: cleanPlayers.map(p => p.uid),
+            activePlayerUid: cleanPlayers[0].uid,
+            eliminationOrder: [],
+            pendingRoll: null,
+            actualRoll: null,
+            actualValue: null,
+            declaredValue: null,
+            lastDeclarerUid: null,
+            lastReveal: null,
+            lastRevealMessage: '',
+            summaryText: '',
+            finalRanking: [],
+            potResults: [],
+            winnerUids: []
+        };
+    }
 
     tx.update(ref, {
         status: 'playing',
@@ -374,7 +417,8 @@ export async function removePlayerFromTableById(tableId, targetUid, reasonMessag
             chat
         };
 
-        if (room.gameType === 'kostky') {
+        const usesPokerBets = isPokerBettingGame(room.gameType);
+        if (usesPokerBets) {
             const validUidSet = new Set(players.map(p => p.uid));
             const nextPlayerBets = { ...(room.playerBets || {}) };
             delete nextPlayerBets[targetUid];
@@ -386,7 +430,7 @@ export async function removePlayerFromTableById(tableId, targetUid, reasonMessag
             updatePayload.status = 'waiting';
             updatePayload.pot = 0;
             updatePayload.gameState = null;
-            if (room.gameType === 'kostky') {
+            if (usesPokerBets) {
                 updatePayload.playerBets = {};
                 updatePayload.readyUids = [];
             }
@@ -394,16 +438,16 @@ export async function removePlayerFromTableById(tableId, targetUid, reasonMessag
             return;
         }
 
-        // Neprobíhá hra — případný auto-start pro Farkle
+        // Neprobíhá hra — případný auto-start pro Farkle i Macháčka
         if (room.status !== 'playing') {
-            const allRemainingReady = room.gameType === 'kostky'
+            const allRemainingReady = usesPokerBets
                 && room.status === 'waiting'
                 && wasPlayer
                 && players.length >= 2
                 && players.every(p => updatePayload.readyUids.includes(p.uid));
 
             if (allRemainingReady) {
-                await tryStartFarkleInTx(tx, ref, {
+                await tryStartPokerTableInTx(tx, ref, {
                     ...room,
                     ...updatePayload
                 });
@@ -467,14 +511,37 @@ export async function removePlayerFromTableById(tableId, targetUid, reasonMessag
                     lastTurnSummary: `${survivor.nickname} bere celý bank.`
                 };
             } else {
+                const prevGs = room.gameState || {};
+                const survivorBet = prevGs.bets?.[survivor.uid] || 0;
                 updatePayload.gameState = {
-                    ...(room.gameState || {}),
+                    ...prevGs,
+                    ...createMachacekRoundEndMeta(),
+                    phase: 'round_end',
+                    aliveUids: [survivor.uid],
                     activePlayerUid: null,
                     pendingRoll: null,
                     actualRoll: null,
                     actualValue: null,
                     declaredValue: null,
                     lastDeclarerUid: null,
+                    winnerUids: [survivor.uid],
+                    finalRanking: [{
+                        uid: survivor.uid,
+                        nickname: survivor.nickname,
+                        avatar: survivor.avatar || '😎',
+                        rank: 1,
+                        isWinner: true,
+                        statusLabel: 'Zůstal poslední u stolu',
+                        bet: survivorBet,
+                        won: pot
+                    }],
+                    potResults: pot > 0 ? [{
+                        label: 'Celý bank (soupeři odešli)',
+                        amount: pot,
+                        eligibleUids: [survivor.uid],
+                        winnerUids: [survivor.uid],
+                        shares: [{ uid: survivor.uid, amount: pot }]
+                    }] : [],
                     summaryText,
                     lastRevealMessage: `${survivor.nickname} bere celý bank.`
                 };
@@ -484,7 +551,6 @@ export async function removePlayerFromTableById(tableId, targetUid, reasonMessag
         }
 
         // Probíhá hra a zůstali alespoň 2 hráči
-        const gs = room.gameState || {};
         if (room.gameType === 'kostky') {
             const farkleLeave = buildFarkleLeaveTransition(room, targetUid, players, chat);
             if (farkleLeave.winningsByUid || (farkleLeave.winnerUids && farkleLeave.winnerUids.length > 0)) {
@@ -513,50 +579,28 @@ export async function removePlayerFromTableById(tableId, targetUid, reasonMessag
         }
 
         if (room.gameType === 'machacek') {
-            const aliveUids = (Array.isArray(gs.aliveUids) ? gs.aliveUids : []).filter(id => id !== targetUid);
-            if (aliveUids.length <= 1) {
-                const wUid = aliveUids[0];
-                const winner = players.find(p => p.uid === wUid);
-                const pot = Math.max(0, Number(room.pot) || 0);
-                if (wUid) {
-                    const uSnap = await tx.get(userDoc(wUid));
-                    if (uSnap.exists()) {
-                        const uData = uSnap.data();
-                        tx.update(userDoc(wUid), {
-                            credits: Math.max(0, Number(uData.credits) || 0) + pot,
-                            wins: (Number(uData.wins) || 0) + 1
-                        });
-                    }
-                }
-                updatePayload.status = 'round_end';
-                updatePayload.gameState = {
-                    ...gs,
-                    aliveUids,
-                    activePlayerUid: null,
-                    pendingRoll: null,
-                    actualRoll: null,
-                    actualValue: null,
-                    declaredValue: null,
-                    lastDeclarerUid: null,
-                    summaryText: `🏆 ${winner?.nickname || 'Hráč'} vyhrál Macháčka a bere bank ${pot} 🪙!`,
-                    lastRevealMessage: 'Ostatní hráči odešli ze hry.'
-                };
-            } else if (gs.activePlayerUid === targetUid || gs.lastDeclarerUid === targetUid) {
-                updatePayload.gameState = {
-                    ...gs,
-                    aliveUids,
-                    activePlayerUid: aliveUids[0],
-                    phase: 'roll',
-                    pendingRoll: null,
-                    actualRoll: null,
-                    actualValue: null,
-                    declaredValue: null,
-                    lastDeclarerUid: null,
-                    lastRevealMessage: 'Hráč na tahu opustil stůl — začíná nový rozhoz.'
-                };
-            } else {
-                updatePayload.gameState = { ...gs, aliveUids };
+            const machacekLeave = buildMachacekLeaveTransition(room, targetUid, players, chat);
+            if (machacekLeave.winningsByUid || (machacekLeave.winnerUids && machacekLeave.winnerUids.length > 0)) {
+                const winMap = machacekLeave.winningsByUid || {};
+                const payoutUids = Object.keys(winMap).filter(uid => (Number(winMap[uid]) || 0) > 0);
+                const winRank1Set = new Set(machacekLeave.winnerUids || []);
+                const readUids = [...new Set([...payoutUids, ...(machacekLeave.winnerUids || [])])];
+                const uSnaps = await Promise.all(readUids.map(uid => tx.get(userDoc(uid))));
+
+                readUids.forEach((uid, idx) => {
+                    const uSnap = uSnaps[idx];
+                    if (!uSnap.exists()) return;
+                    const uData = uSnap.data();
+                    const won = Math.max(0, Number(winMap[uid]) || 0);
+                    tx.update(userDoc(uid), {
+                        credits: Math.max(0, Number(uData.credits) || 0) + won,
+                        wins: (Number(uData.wins) || 0) + (winRank1Set.has(uid) ? 1 : 0)
+                    });
+                });
             }
+            updatePayload.status = machacekLeave.status;
+            updatePayload.gameState = machacekLeave.gameState;
+            updatePayload.chat = machacekLeave.chat;
             tx.update(ref, updatePayload);
         }
     });
@@ -575,8 +619,6 @@ export async function joinFixedTable(tableId) {
         await ensureFixedTablesExist();
         const myUid = state.currentUser.uid;
 
-        // Sdílený Výherní automat — z lobby vstoupíme k automatu jako divák;
-        // místo u automatu si hráč obsadí až dole zeleným tlačítkem „Hrát“ pod válci
         // Sdílený Výherní automat — z lobby vstoupíme k automatu jako divák;
         // místo u automatu si hráč obsadí až dole zeleným tlačítkem „Hrát“ pod válci
         if (tableId === 'table_automat') {
@@ -647,109 +689,14 @@ export async function joinFixedTable(tableId) {
             });
 
             if (blockedByBan) {
-                showToast("Tvůj účet je zablokován.", "error");
+                showToast('Tvůj účet je zablokován.', 'error');
                 return;
             }
             openSlotView();
             return;
         }
 
-        // Atomické připojení pro Farkle (bezpečné při současném auto-startu přes Připraven)
-        if (tableId === 'table_kostky') {
-            let joinedWhilePlaying = false;
-            let joinedWithoutCredits = false;
-            let tableLoaded = false;
-            let blockedByBan = false;
-
-            await runTransaction(db, async (tx) => {
-                const ref = roomDoc(tableId);
-                const uRef = userDoc(myUid);
-                const [snap, mySnap] = await Promise.all([tx.get(ref), tx.get(uRef)]);
-                if (!snap.exists()) return;
-                tableLoaded = true;
-
-                const myData = mySnap.exists() ? mySnap.data() : null;
-                if (myData?.banned) {
-                    blockedByBan = true;
-                    return;
-                }
-                const myCredits = myData?.credits || 0;
-
-                const room = snap.data();
-                let players = (room.players || []).filter(p => p.uid !== myUid);
-                let spectators = (room.spectators || []).filter(s => s.uid !== myUid);
-
-                const isPlaying = room.status === 'playing';
-                const canAfford = myCredits >= 2;
-                const hasSeat = players.length < 6;
-                const joinAsPlayer = !isPlaying && canAfford && hasSeat;
-
-                joinedWhilePlaying = isPlaying;
-                joinedWithoutCredits = !isPlaying && !canAfford;
-
-                const entry = {
-                    uid: myUid,
-                    nickname: myData?.nickname || state.userProfile.nickname,
-                    avatar: myData?.avatar || state.userProfile.avatar || '😎'
-                };
-
-                if (joinAsPlayer) {
-                    players.push(entry);
-                } else {
-                    spectators.push(entry);
-                }
-
-                const newHost = players.length > 0
-                    ? (players.some(p => p.uid === room.hostUid) ? room.hostUid : players[0].uid)
-                    : null;
-
-                const chat = [...(room.chat || []).slice(-39), {
-                    sender: 'Systém',
-                    text: `${entry.nickname} se připojil jako ${joinAsPlayer ? 'Hráč' : 'Divák'}.`,
-                    time: Date.now(),
-                    system: true
-                }];
-
-                const nextPlayerBets = { ...(room.playerBets || {}) };
-                if (joinAsPlayer) {
-                    const existing = nextPlayerBets[myUid];
-                    nextPlayerBets[myUid] = getPlannedFarkleBet(existing ?? 2, myCredits) || 2;
-                } else {
-                    delete nextPlayerBets[myUid];
-                }
-
-                const validUidSet = new Set(players.map(p => p.uid));
-                const nextReady = (room.readyUids || []).filter(uid => uid !== myUid && validUidSet.has(uid));
-
-                tx.update(ref, {
-                    players,
-                    spectators,
-                    hostUid: newHost,
-                    playerBets: nextPlayerBets,
-                    readyUids: nextReady,
-                    chat
-                });
-            });
-
-            if (blockedByBan) {
-                showToast("Tvůj účet je zablokován.", "error");
-                return;
-            }
-            if (!tableLoaded) {
-                showToast("Stůl se nepodařilo načíst.", "error");
-                return;
-            }
-            if (joinedWhilePlaying) {
-                showToast("Hra právě probíhá — vstoupil jsi jako divák.", "gold");
-            } else if (joinedWithoutCredits) {
-                showToast("Nemáš dost kreditů na sázku — sleduješ jako divák.", "info");
-            }
-
-            openRoomView(tableId);
-            return;
-        }
-
-        // Atomické připojení pro Macháčka
+        // Atomické připojení pro Farkle i Macháčka (pokerový styl sázek + auto-start přes Připraven)
         let joinedWhilePlaying = false;
         let joinedWithoutCredits = false;
         let tableLoaded = false;
@@ -767,14 +714,18 @@ export async function joinFixedTable(tableId) {
                 blockedByBan = true;
                 return;
             }
-            const myCredits = myData?.credits || 0;
+            const myCredits = Math.max(0, Number(myData?.credits) || 0);
 
             const room = snap.data();
-            let players = (room.players || []).filter(p => p.uid !== myUid);
-            let spectators = (room.spectators || []).filter(s => s.uid !== myUid);
+            const usesPokerBets = isPokerBettingGame(room.gameType);
+            const rawPlayers = Array.isArray(room.players) ? room.players : [];
+            const rawSpectators = Array.isArray(room.spectators) ? room.spectators : [];
+
+            let players = rawPlayers.filter(p => p?.uid !== myUid);
+            let spectators = rawSpectators.filter(s => s?.uid !== myUid);
 
             const isPlaying = room.status === 'playing';
-            const minBet = room.bet || 2;
+            const minBet = usesPokerBets ? 2 : (room.bet || 2);
             const canAfford = myCredits >= minBet;
             const hasSeat = players.length < 6;
             const joinAsPlayer = !isPlaying && canAfford && hasSeat;
@@ -784,8 +735,8 @@ export async function joinFixedTable(tableId) {
 
             const entry = {
                 uid: myUid,
-                nickname: myData?.nickname || state.userProfile.nickname,
-                avatar: myData?.avatar || state.userProfile.avatar || '😎'
+                nickname: myData?.nickname || state.userProfile?.nickname || 'Hráč',
+                avatar: myData?.avatar || state.userProfile?.avatar || '😎'
             };
 
             if (joinAsPlayer) {
@@ -798,39 +749,63 @@ export async function joinFixedTable(tableId) {
                 ? (players.some(p => p.uid === room.hostUid) ? room.hostUid : players[0].uid)
                 : null;
 
-            const chat = [...(room.chat || []).slice(-39), {
+            const baseChat = Array.isArray(room.chat) ? room.chat : [];
+            const chat = [...baseChat.slice(-39), {
                 sender: 'Systém',
                 text: `${entry.nickname} se připojil jako ${joinAsPlayer ? 'Hráč' : 'Divák'}.`,
                 time: Date.now(),
                 system: true
             }];
 
-            tx.update(ref, {
-                players,
-                spectators,
-                hostUid: newHost,
-                chat
-            });
+            if (usesPokerBets) {
+                const nextPlayerBets = { ...(room.playerBets || {}) };
+                if (joinAsPlayer) {
+                    const existing = nextPlayerBets[myUid];
+                    nextPlayerBets[myUid] = getPlannedFarkleBet(existing ?? 2, myCredits) || 2;
+                } else {
+                    delete nextPlayerBets[myUid];
+                }
+
+                const validUidSet = new Set(players.map(p => p.uid));
+                const nextReady = (Array.isArray(room.readyUids) ? room.readyUids : [])
+                    .filter(uid => uid !== myUid && validUidSet.has(uid));
+
+                tx.update(ref, {
+                    players,
+                    spectators,
+                    hostUid: newHost,
+                    playerBets: nextPlayerBets,
+                    readyUids: nextReady,
+                    chat
+                });
+            } else {
+                tx.update(ref, {
+                    players,
+                    spectators,
+                    hostUid: newHost,
+                    chat
+                });
+            }
         });
 
         if (blockedByBan) {
-            showToast("Tvůj účet je zablokován.", "error");
+            showToast('Tvůj účet je zablokován.', 'error');
             return;
         }
         if (!tableLoaded) {
-            showToast("Stůl se nepodařilo načíst.", "error");
+            showToast('Stůl se nepodařilo načíst.', 'error');
             return;
         }
         if (joinedWhilePlaying) {
-            showToast("Hra právě probíhá — vstoupil jsi jako divák.", "gold");
+            showToast('Hra právě probíhá — vstoupil jsi jako divák.', 'gold');
         } else if (joinedWithoutCredits) {
-            showToast("Nemáš dost kreditů na sázku — sleduješ jako divák.", "info");
+            showToast('Nemáš dost kreditů na sázku — sleduješ jako divák.', 'info');
         }
 
         openRoomView(tableId);
     } catch (err) {
-        console.error("Chyba připojení ke stolu:", err);
-        showToast("Nepodařilo se připojit ke stolu.", "error");
+        console.error('Chyba připojení ke stolu:', err);
+        showToast('Nepodařilo se připojit ke stolu.', 'error');
     } finally {
         state.isActionLocked = false;
     }
@@ -855,49 +830,53 @@ export async function sitDownAtTable() {
 
             const latest = snap.data();
             if (latest.status === 'playing') {
-                errorToast = "Hra právě začala. Počkej na konec kola.";
+                errorToast = 'Hra právě začala. Počkej na konec kola.';
                 return;
             }
 
             const myData = mySnap.exists() ? mySnap.data() : null;
             if (!myData || myData.banned) {
-                errorToast = "Nemůžeš si přisednout s tímto účtem.";
+                errorToast = 'Nemůžeš si přisednout s tímto účtem.';
                 return;
             }
 
-            const isFarkle = latest.gameType === 'kostky';
-            const needed = isFarkle ? 2 : (latest.bet || 2);
-            const myCredits = myData.credits || 0;
+            const usesPokerBets = isPokerBettingGame(latest.gameType);
+            const needed = usesPokerBets ? 2 : (latest.bet || 2);
+            const myCredits = Math.max(0, Number(myData.credits) || 0);
             if (myCredits < needed) {
                 errorToast = `Nemáš dost kreditů (${needed} 🪙). Počkej do dalšího dne na +10 kreditů.`;
                 return;
             }
 
-            const players = (latest.players || []).filter(p => p.uid !== myUid);
+            const rawPlayers = Array.isArray(latest.players) ? latest.players : [];
+            const rawSpectators = Array.isArray(latest.spectators) ? latest.spectators : [];
+            const players = rawPlayers.filter(p => p?.uid !== myUid);
             if (players.length >= 6) {
-                errorToast = "U stolu je momentálně plno (6/6).";
+                errorToast = 'U stolu je momentálně plno (6/6).';
                 return;
             }
 
-            const spectators = (latest.spectators || []).filter(s => s.uid !== myUid);
+            const spectators = rawSpectators.filter(s => s?.uid !== myUid);
             const entry = {
                 uid: myUid,
-                nickname: myData.nickname || state.userProfile.nickname,
-                avatar: myData.avatar || state.userProfile.avatar || '😎'
+                nickname: myData.nickname || state.userProfile?.nickname || 'Hráč',
+                avatar: myData.avatar || state.userProfile?.avatar || '😎'
             };
             players.push(entry);
 
             const newHost = players.some(p => p.uid === latest.hostUid) ? latest.hostUid : players[0].uid;
-            const chat = [...(latest.chat || []).slice(-39), {
+            const baseChat = Array.isArray(latest.chat) ? latest.chat : [];
+            const chat = [...baseChat.slice(-39), {
                 sender: 'Systém',
                 text: `${entry.nickname} si přisedl ke stolu.`,
                 time: Date.now(),
                 system: true
             }];
 
-            if (isFarkle) {
+            if (usesPokerBets) {
                 const validUidSet = new Set(players.map(p => p.uid));
-                const nextReady = (latest.readyUids || []).filter(uid => uid !== myUid && validUidSet.has(uid));
+                const nextReady = (Array.isArray(latest.readyUids) ? latest.readyUids : [])
+                    .filter(uid => uid !== myUid && validUidSet.has(uid));
                 tx.update(ref, {
                     players,
                     spectators,
@@ -914,10 +893,10 @@ export async function sitDownAtTable() {
             }
         });
 
-        if (errorToast) showToast(errorToast, "error");
+        if (errorToast) showToast(errorToast, 'error');
     } catch (err) {
-        console.error("Chyba přisednutí:", err);
-        showToast("Nepodařilo se přisednout ke stolu.", "error");
+        console.error('Chyba přisednutí:', err);
+        showToast('Nepodařilo se přisednout ke stolu.', 'error');
     } finally {
         state.isActionLocked = false;
     }
@@ -966,7 +945,7 @@ export async function stepDownToSpectator() {
                 system: true
             }];
 
-            if (latest.gameType === 'kostky') {
+            if (isPokerBettingGame(latest.gameType)) {
                 const nextPlayerBets = { ...(latest.playerBets || {}) };
                 delete nextPlayerBets[myUid];
                 const validUidSet = new Set(players.map(p => p.uid));
@@ -993,7 +972,7 @@ export async function stepDownToSpectator() {
                     && players.every(p => nextReady.includes(p.uid));
 
                 if (allRemainingReady) {
-                    const res = await tryStartFarkleInTx(tx, ref, {
+                    const res = await tryStartPokerTableInTx(tx, ref, {
                         ...latest,
                         players,
                         spectators,
@@ -1033,10 +1012,10 @@ export async function stepDownToSpectator() {
             tx.update(ref, { players, spectators, hostUid: newHost, chat });
         });
 
-        if (errorToast) showToast(errorToast, "error");
+        if (errorToast) showToast(errorToast, 'error');
     } catch (err) {
-        console.error("Chyba odstoupení:", err);
-        showToast("Nepodařilo se odstoupit mezi diváky.", "error");
+        console.error('Chyba odstoupení:', err);
+        showToast('Nepodařilo se odstoupit mezi diváky.', 'error');
     } finally {
         state.isActionLocked = false;
     }
@@ -1056,23 +1035,23 @@ export async function changeTableBet(newBet) {
             const snap = await tx.get(ref);
             if (!snap.exists()) return;
             const latest = snap.data();
-            if (latest.gameType === 'kostky') return;
+            if (isPokerBettingGame(latest.gameType)) return;
             if (latest.hostUid !== state.currentUser.uid || latest.status === 'playing') return;
             tx.update(ref, { bet: betVal });
         });
     } catch (err) {
-        console.error("Chyba změny sázky:", err);
+        console.error('Chyba změny sázky:', err);
     } finally {
         state.isActionLocked = false;
     }
 }
 window.changeTableBet = changeTableBet;
 
-// Individuální volba sázky ve Farkle (2, 5, 10 nebo 20)
+// Individuální volba sázky ve Farkle i Macháčkovi (2, 5, 10 nebo 20)
 export async function changePlayerBet(newBet) {
     if (!state.currentRoomId || !state.currentRoomData || !state.currentUser || !state.userProfile || state.isActionLocked) return;
     const room = state.currentRoomData;
-    if (room.gameType !== 'kostky' || room.status !== 'waiting') return;
+    if (!isPokerBettingGame(room.gameType) || room.status !== 'waiting') return;
 
     const val = normalizeFarkleBet(newBet);
     state.isActionLocked = true;
@@ -1089,18 +1068,18 @@ export async function changePlayerBet(newBet) {
             if (!snap.exists()) return;
 
             const latest = snap.data();
-            if (latest.gameType !== 'kostky' || latest.status !== 'waiting') return;
-            const players = latest.players || [];
-            if (!players.some(p => p.uid === myUid)) return;
+            if (!isPokerBettingGame(latest.gameType) || latest.status !== 'waiting') return;
+            const players = Array.isArray(latest.players) ? latest.players : [];
+            if (!players.some(p => p?.uid === myUid)) return;
 
             const myData = mySnap.exists() ? mySnap.data() : null;
-            if (!myData || myData.banned || (myData.credits || 0) < val) {
+            if (!myData || myData.banned || (Number(myData.credits) || 0) < val) {
                 errorToast = `Nemáš dost kreditů na sázku ${val} 🪙.`;
                 return;
             }
 
             const validUidSet = new Set(players.map(p => p.uid));
-            const currentReady = (latest.readyUids || []).filter(uid => validUidSet.has(uid));
+            const currentReady = (Array.isArray(latest.readyUids) ? latest.readyUids : []).filter(uid => validUidSet.has(uid));
             didCancelReady = currentReady.includes(myUid);
 
             tx.update(ref, {
@@ -1113,27 +1092,27 @@ export async function changePlayerBet(newBet) {
         });
 
         if (errorToast) {
-            showToast(errorToast, "error");
+            showToast(errorToast, 'error');
         } else if (didCancelReady) {
-            showToast("Změnil jsi sázku — potvrď znovu Připraven.", "info");
+            showToast('Změnil jsi sázku — potvrď znovu Připraven.', 'info');
         }
     } catch (err) {
-        console.error("Chyba změny vlastní sázky:", err);
-        showToast("Nepodařilo se uložit sázku.", "error");
+        console.error('Chyba změny vlastní sázky:', err);
+        showToast('Nepodařilo se uložit sázku.', 'error');
     } finally {
         state.isActionLocked = false;
     }
 }
 window.changePlayerBet = changePlayerBet;
 
-// Přepnutí stavu Připraven / Zrušit ve Farkle — když jsou připraveni všichni (>= 2), hra automaticky začne
+// Přepnutí stavu Připraven / Zrušit ve Farkle i Macháčkovi — když jsou připraveni všichni (>= 2), hra automaticky začne
 export async function toggleFarkleReady() {
     if (!state.currentRoomId || !state.currentRoomData || !state.currentUser || !state.userProfile || state.isActionLocked) return;
     const room = state.currentRoomData;
-    if (room.gameType !== 'kostky' || room.status !== 'waiting') return;
+    if (!isPokerBettingGame(room.gameType) || room.status !== 'waiting') return;
 
     const myUid = state.currentUser.uid;
-    if (!(room.players || []).some(p => p.uid === myUid)) return;
+    if (!(Array.isArray(room.players) ? room.players : []).some(p => p?.uid === myUid)) return;
 
     state.isActionLocked = true;
     try {
@@ -1145,13 +1124,13 @@ export async function toggleFarkleReady() {
             const snap = await tx.get(ref);
             if (!snap.exists()) return;
             const latest = snap.data();
-            if (latest.gameType !== 'kostky' || latest.status !== 'waiting') return;
+            if (!isPokerBettingGame(latest.gameType) || latest.status !== 'waiting') return;
 
-            const players = latest.players || [];
-            if (!players.some(p => p.uid === myUid)) return;
+            const players = Array.isArray(latest.players) ? latest.players : [];
+            if (!players.some(p => p?.uid === myUid)) return;
 
             const validUidSet = new Set(players.map(p => p.uid));
-            const currentReady = (latest.readyUids || []).filter(uid => validUidSet.has(uid));
+            const currentReady = (Array.isArray(latest.readyUids) ? latest.readyUids : []).filter(uid => validUidSet.has(uid));
 
             if (currentReady.includes(myUid)) {
                 tx.update(ref, {
@@ -1162,9 +1141,9 @@ export async function toggleFarkleReady() {
 
             const mySnap = await tx.get(userDoc(myUid));
             const myData = mySnap.exists() ? mySnap.data() : null;
-            const myCredits = myData?.credits || 0;
+            const myCredits = Math.max(0, Number(myData?.credits) || 0);
             if (!myData || myData.banned || myCredits < 2) {
-                errorToast = "Nemáš alespoň 2 kredity pro vstup do hry.";
+                errorToast = 'Nemáš alespoň 2 kredity pro vstup do hry.';
                 return;
             }
 
@@ -1176,7 +1155,7 @@ export async function toggleFarkleReady() {
                 return;
             }
 
-            const res = await tryStartFarkleInTx(
+            const res = await tryStartPokerTableInTx(
                 tx,
                 ref,
                 { ...latest, readyUids: nextReady },
@@ -1187,10 +1166,10 @@ export async function toggleFarkleReady() {
             }
         });
 
-        if (errorToast) showToast(errorToast, "error");
+        if (errorToast) showToast(errorToast, 'error');
     } catch (err) {
-        console.error("Chyba připravenosti Farkle:", err);
-        showToast("Nepodařilo se změnit připravenost.", "error");
+        console.error('Chyba připravenosti:', err);
+        showToast('Nepodařilo se změnit připravenost.', 'error');
     } finally {
         state.isActionLocked = false;
     }
@@ -1230,14 +1209,14 @@ export function openRoomView(roomId) {
         } else {
             if (!hasSeenSelfInRoom && snap.metadata?.fromCache) return;
             leaveRoomLocal();
-            showToast("Byl jsi odebrán ze stolu (vyhození nebo reset správcem).", "info");
+            showToast('Byl jsi odebrán ze stolu (vyhození nebo reset správcem).', 'info');
             return;
         }
 
         state.currentRoomData = data;
         renderRoomUI();
     }, (err) => {
-        console.error("Chyba sledování stolu:", err);
+        console.error('Chyba sledování stolu:', err);
     });
 }
 
@@ -1248,6 +1227,7 @@ export function leaveRoomLocal() {
     }
     clearSlotAnimTimers();
     clearFarkleRoundEndTimer();
+    clearMachacekRoundEndTimer();
     lastRoomChatKey = '';
     roomChatDeleteTargets.clear();
     state.isSlotAnimating = false;
@@ -1276,7 +1256,7 @@ export async function leaveRoom() {
     try {
         await leavePromise;
     } catch (err) {
-        console.error("Chyba při opuštění stolu:", err);
+        console.error('Chyba při opuštění stolu:', err);
     } finally {
         if (state.pendingLeavePromise === leavePromise) {
             state.pendingLeavePromise = null;
@@ -1289,44 +1269,48 @@ export function renderRoomUI() {
     if (!room || !state.currentUser) return;
 
     const isFarkle = room.gameType === 'kostky';
-    const isPlayer = (room.players || []).some(p => p.uid === state.currentUser.uid);
+    const isMachacek = room.gameType === 'machacek';
+    const isPokerBetting = isPokerBettingGame(room.gameType);
+    const players = Array.isArray(room.players) ? room.players : [];
+    const isPlayer = players.some(p => p?.uid === state.currentUser.uid);
     const isHost = room.hostUid === state.currentUser.uid && isPlayer;
     const isPlaying = room.status === 'playing';
-    const minBet = isFarkle ? 2 : (room.bet || 2);
-    const canAfford = (state.userProfile?.credits || 0) >= minBet;
+    const isRoundEnd = room.status === 'round_end';
+    const minBet = isPokerBetting ? 2 : (room.bet || 2);
+    const canAfford = (Number(state.userProfile?.credits) || 0) >= minBet;
     const gs = room.gameState || {};
 
-    document.getElementById('room-title').textContent = isFarkle ? 'Farkle' : room.name;
+    document.getElementById('room-title').textContent = isFarkle ? 'Farkle' : isMachacek ? 'Macháček' : room.name;
     document.getElementById('room-game-badge').textContent = isFarkle ? '🎲 Farkle' : '🃏 Macháček';
-    if (isFarkle) {
+    if (isPokerBetting) {
         const myEffective = gs.bets?.[state.currentUser.uid];
         document.getElementById('room-bet-display').textContent =
-            (isPlaying && isPlayer && myEffective) ? String(myEffective) : 'každý 2–20';
+            ((isPlaying || isRoundEnd) && isPlayer && myEffective) ? String(myEffective) : 'každý 2–20';
     } else {
         document.getElementById('room-bet-display').textContent = room.bet;
     }
     document.getElementById('room-pot-display').textContent = room.pot || 0;
     document.getElementById('room-my-role').textContent = isPlayer
-        ? (!isFarkle && isHost ? 'Hráč (Správce stolu)' : 'Hráč')
+        ? (!isPokerBetting && isHost ? 'Hráč (Správce stolu)' : 'Hráč')
         : '👀 Divák';
 
     // Admin tlačítka přímo v místnosti
     const adminResetBtn = document.getElementById('room-admin-reset-btn');
     const adminClearChatBtn = document.getElementById('room-admin-clear-chat-btn');
     if (state.isAdmin) {
-        adminResetBtn.classList.remove('hidden');
-        adminClearChatBtn.classList.remove('hidden');
+        adminResetBtn?.classList.remove('hidden');
+        adminClearChatBtn?.classList.remove('hidden');
     } else {
-        adminResetBtn.classList.add('hidden');
-        adminClearChatBtn.classList.add('hidden');
+        adminResetBtn?.classList.add('hidden');
+        adminClearChatBtn?.classList.add('hidden');
     }
 
     // Banner pro diváka při rozehrané hře
     const specBanner = document.getElementById('spectator-playing-banner');
     if (!isPlayer && isPlaying) {
-        specBanner.classList.remove('hidden');
+        specBanner?.classList.remove('hidden');
     } else {
-        specBanner.classList.add('hidden');
+        specBanner?.classList.add('hidden');
     }
 
     // Přisednutí / Odstoupení
@@ -1338,7 +1322,7 @@ export function renderRoomUI() {
                     👀 Odstoupit do diváků
                 </button>
             `;
-        } else if (canAfford && (room.players || []).length < 6) {
+        } else if (canAfford && players.length < 6) {
             roleActionArea.innerHTML = `
                 <button onclick="sitDownAtTable()" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-bold shadow transition">
                     🪑 Přisednout k další hře
@@ -1357,9 +1341,8 @@ export function renderRoomUI() {
     }
 
     // Seznam hráčů u stolu
-    const players = room.players || [];
     const validUidSet = new Set(players.map(p => p.uid));
-    const readySet = new Set((room.readyUids || []).filter(uid => validUidSet.has(uid)));
+    const readySet = new Set((Array.isArray(room.readyUids) ? room.readyUids : []).filter(uid => validUidSet.has(uid)));
 
     document.getElementById('room-players-count').textContent = players.length;
     const playersList = document.getElementById('room-players-list');
@@ -1373,20 +1356,20 @@ export function renderRoomUI() {
             const pName = liveUser?.nickname || p.nickname;
             const pAvatar = liveUser?.avatar || p.avatar || '😎';
             const isTurn = isPlaying && gs.activePlayerUid === p.uid;
-            const isEliminated = isPlaying && room.gameType === 'machacek' && Array.isArray(gs.aliveUids) && !gs.aliveUids.includes(p.uid);
-            const crown = (!isFarkle && room.hostUid === p.uid) ? '<span title="Správce stolu" class="text-amber-400 text-xs">👑</span>' : '';
+            const isEliminated = isPlaying && isMachacek && Array.isArray(gs.aliveUids) && !gs.aliveUids.includes(p.uid);
+            const crown = (!isPokerBetting && room.hostUid === p.uid) ? '<span title="Správce stolu" class="text-amber-400 text-xs">👑</span>' : '';
             const kickBtn = state.isAdmin && p.uid !== state.currentUser.uid
                 ? `<button onclick="adminKickFromTable('${escapeJsAttr(room.id)}', '${escapeJsAttr(p.uid)}')" title="Vyhodit hráče ze stolu" class="px-1.5 py-0.5 rounded bg-rose-950 hover:bg-rose-800 text-rose-300 text-[11px] font-bold transition">👢</button>`
                 : '';
 
             let betBadge = '';
             let readyBadge = '';
-            if (isFarkle) {
+            if (isPokerBetting) {
                 const rawBet = normalizeFarkleBet(room.playerBets?.[p.uid] ?? 2);
-                const shownBet = isPlaying
+                const shownBet = (isPlaying || isRoundEnd)
                     ? (gs.bets?.[p.uid] ?? rawBet)
                     : (liveUser ? (getPlannedFarkleBet(rawBet, liveUser.credits) || rawBet) : rawBet);
-                betBadge = `<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-200 font-bold" title="${isPlaying ? 'Aktuální sázka v banku' : 'Zvolená sázka'}">Sázka ${shownBet}</span>`;
+                betBadge = `<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-200 font-bold" title="${(isPlaying || isRoundEnd) ? 'Sázka v banku' : 'Zvolená sázka'}">Sázka ${shownBet}</span>`;
                 if (room.status === 'waiting') {
                     readyBadge = readySet.has(p.uid)
                         ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 font-bold">✓ Připraven</span>`
@@ -1419,7 +1402,7 @@ export function renderRoomUI() {
     }
 
     // Seznam diváků
-    const spectators = room.spectators || [];
+    const spectators = Array.isArray(room.spectators) ? room.spectators : [];
     const specSection = document.getElementById('room-spectators-section');
     const specList = document.getElementById('room-spectators-list');
     document.getElementById('room-spectators-count').textContent = spectators.length;
@@ -1442,7 +1425,7 @@ export function renderRoomUI() {
         specSection.classList.add('hidden');
     }
 
-// Chat místnosti
+    // Chat místnosti
     const chatBox = document.getElementById('chat-messages');
     if (chatBox) {
         if (chatBox.dataset.roomChatBound !== '1') {
@@ -1511,19 +1494,19 @@ export function renderRoomUI() {
 }
 
 export function renderHostPreGameControls(room, isHost, buttonLabel) {
-    const players = room.players || [];
+    const players = Array.isArray(room.players) ? room.players : [];
     const count = players.length;
 
-    // Pro Farkle si volí vlastní sázku i připravenost KAŽDÝ sedící hráč (bez správce stolu)
-    if (room.gameType === 'kostky') {
+    // Pro Farkle i Macháčka si volí vlastní sázku i připravenost KAŽDÝ sedící hráč (bez správce stolu)
+    if (isPokerBettingGame(room.gameType)) {
         const myUid = state.currentUser?.uid;
         const isPlayer = Boolean(myUid && players.some(p => p.uid === myUid));
-        const myCredits = state.userProfile?.credits || 0;
+        const myCredits = Math.max(0, Number(state.userProfile?.credits) || 0);
         const myRawBet = normalizeFarkleBet(room.playerBets?.[myUid] ?? 2);
         const myPlannedBet = getPlannedFarkleBet(myRawBet, myCredits);
 
         const validUidSet = new Set(players.map(p => p.uid));
-        const readyUids = (room.readyUids || []).filter(uid => validUidSet.has(uid));
+        const readyUids = (Array.isArray(room.readyUids) ? room.readyUids : []).filter(uid => validUidSet.has(uid));
         const readyCount = readyUids.length;
         const isMeReady = Boolean(myUid && readyUids.includes(myUid));
 
@@ -1577,7 +1560,7 @@ export function renderHostPreGameControls(room, isHost, buttonLabel) {
                     .map(uid => escapeHtml(state.allUsersMap[uid]?.nickname || players.find(p => p.uid === uid)?.nickname || 'Hráč'))
                     .join(', ');
                 return `<span class="px-2 py-0.5 rounded-lg bg-black/40 border border-amber-500/30 text-[11px] text-amber-200">
-                    <strong>${pt.label}:</strong> ${pt.amount} 🪙 <span class="text-slate-300">(${names})</span>
+                    <strong>${escapeHtml(pt.label)}:</strong> ${pt.amount} 🪙 <span class="text-slate-300">(${names})</span>
                 </span>`;
             }).join('');
 
@@ -1642,7 +1625,7 @@ export function renderHostPreGameControls(room, isHost, buttonLabel) {
         `;
     }
 
-    // Standardní kontrolky pro Macháčka
+    // Fallback pro případné budoucí hry s jednotnou sázkou
     if (!isHost) {
         return `<p class="text-xs text-emerald-200/75">Čeká se, až správce stolu spustí hru...</p>`;
     }
@@ -1674,111 +1657,6 @@ export function renderHostPreGameControls(room, isHost, buttonLabel) {
 export async function startGameRound() {
     if (!state.currentRoomId || !state.currentRoomData || !state.currentUser || state.isActionLocked) return;
     const room = state.currentRoomData;
-    if (room.gameType === 'kostky') return;
-
-    const tableId = state.currentRoomId;
-    const myUid = state.currentUser.uid;
-    state.isActionLocked = true;
-
-    try {
-        let errorToast = null;
-
-        await runTransaction(db, async (tx) => {
-            const ref = roomDoc(tableId);
-            const snap = await tx.get(ref);
-            if (!snap.exists()) return;
-            const latest = snap.data();
-            if (latest.gameType === 'kostky' || latest.hostUid !== myUid || latest.status === 'playing') return;
-
-            const bet = latest.bet || 2;
-            const seated = latest.players || [];
-            const profileSnaps = await Promise.all(seated.map(p => tx.get(userDoc(p.uid))));
-
-            const eligiblePlayers = [];
-            const movedToSpec = [...(latest.spectators || [])];
-            const chat = [...(latest.chat || []).slice(-35)];
-
-            seated.forEach((p, idx) => {
-                const uSnap = profileSnaps[idx];
-                const uData = uSnap.exists() ? uSnap.data() : null;
-                const credits = uData?.credits || 0;
-                if (uData && !uData.banned && credits >= bet) {
-                    eligiblePlayers.push({
-                        uid: p.uid,
-                        nickname: uData.nickname || p.nickname,
-                        avatar: uData.avatar || p.avatar || '😎',
-                        currentCredits: credits,
-                        gamesPlayed: uData.gamesPlayed || 0
-                    });
-                } else {
-                    if (!movedToSpec.some(s => s.uid === p.uid)) {
-                        movedToSpec.push({ uid: p.uid, nickname: p.nickname, avatar: p.avatar });
-                    }
-                    chat.push({
-                        sender: 'Systém',
-                        text: `${p.nickname} nemá dost kreditů (${bet} 🪙) a přesouvá se mezi diváky.`,
-                        time: Date.now(),
-                        system: true
-                    });
-                }
-            });
-
-            if (eligiblePlayers.length < 2) {
-                const cleanPlayers = eligiblePlayers.map(({ uid, nickname, avatar }) => ({ uid, nickname, avatar }));
-                tx.update(ref, {
-                    players: cleanPlayers,
-                    spectators: movedToSpec,
-                    hostUid: cleanPlayers[0]?.uid || null,
-                    chat
-                });
-                errorToast = "Ke spuštění hry musí mít alespoň 2 hráči dost kreditů na sázku!";
-                return;
-            }
-
-            const pot = eligiblePlayers.length * bet;
-            for (const p of eligiblePlayers) {
-                tx.update(userDoc(p.uid), {
-                    credits: p.currentCredits - bet,
-                    gamesPlayed: p.gamesPlayed + 1
-                });
-            }
-
-            const cleanPlayers = eligiblePlayers.map(({ uid, nickname, avatar }) => ({ uid, nickname, avatar }));
-            chat.push({
-                sender: 'Systém',
-                text: `Kolo začalo! V banku je ${pot} kreditů (${eligiblePlayers.length} hráčů × ${bet} 🪙).`,
-                time: Date.now(),
-                system: true
-            });
-
-            tx.update(ref, {
-                status: 'playing',
-                pot,
-                players: cleanPlayers,
-                spectators: movedToSpec,
-                hostUid: cleanPlayers.some(p => p.uid === latest.hostUid) ? latest.hostUid : cleanPlayers[0].uid,
-                gameState: {
-                    aliveUids: cleanPlayers.map(p => p.uid),
-                    activePlayerUid: cleanPlayers[0].uid,
-                    phase: 'roll',
-                    pendingRoll: null,
-                    actualRoll: null,
-                    actualValue: null,
-                    declaredValue: null,
-                    lastDeclarerUid: null,
-                    lastRevealMessage: '',
-                    summaryText: ''
-                },
-                chat
-            });
-        });
-
-        if (errorToast) showToast(errorToast, "error");
-    } catch (err) {
-        console.error("Chyba startu kola:", err);
-        showToast("Nepodařilo se spustit kolo.", "error");
-    } finally {
-        state.isActionLocked = false;
-    }
+    if (isPokerBettingGame(room.gameType)) return;
 }
 window.startGameRound = startGameRound;
