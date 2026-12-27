@@ -1,6 +1,8 @@
 import {
+    auth,
     db,
     runTransaction,
+    sendPasswordResetEmail,
     roomDoc,
     userDoc,
     readRoom,
@@ -17,6 +19,7 @@ import { escapeHtml, showToast } from './utils.js';
 import { removePlayerFromTableById } from './room.js';
 
 const chatDeleteTargets = new Map();
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function usesPokerBets(gameType) {
     return gameType === 'kostky' || gameType === 'machacek';
@@ -170,6 +173,12 @@ function bindAdminUsersEvents(list) {
             adminSetUserCredits(uid, input?.value);
         } else if (action === 'edit-nickname') {
             openAdminEditNicknameModal(uid);
+        } else if (action === 'edit-email') {
+            openAdminEditEmailModal(uid);
+        } else if (action === 'reset-password') {
+            openAdminResetPasswordModal(uid);
+        } else if (action === 'copy-uid') {
+            adminCopyUid(uid);
         } else if (action === 'kick') {
             adminKickFromTable(tableId, uid);
         } else if (action === 'unban') {
@@ -277,8 +286,19 @@ export function renderAdminUsersList() {
                                 ${u.banned ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-900/70 border border-rose-500/60 text-rose-200">🚫 Zabanován</span>' : ''}
                                 ${userTables.map(t => `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 border border-amber-500/40 text-amber-200">${escapeHtml(t.name)} (${escapeHtml(t.role)})</span>`).join('')}
                             </div>
-                            <p class="text-[11px] text-slate-400 truncate mt-0.5">
-                                ${u.email ? `${escapeHtml(u.email)} • ` : ''}UID: <span class="font-mono text-slate-500">${safeUid}</span>
+                            <p class="text-[11px] text-slate-400 truncate mt-0.5 flex items-center gap-1 flex-wrap">
+                                <span>${u.email ? `${escapeHtml(u.email)} • ` : 'E-mail neuveden • '}UID:</span>
+                                <span class="font-mono text-slate-500">${safeUid}</span>
+                                <button type="button" data-admin-action="copy-uid" data-uid="${safeUid}" title="Zkopírovat UID"
+                                    class="px-1 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[10px] transition">📋</button>
+                                <button type="button" data-admin-action="edit-email" data-uid="${safeUid}"
+                                    class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-sky-900/60 border border-sky-600/40 text-sky-200 hover:bg-sky-800 transition">
+                                    📧 E-mail
+                                </button>
+                                <button type="button" data-admin-action="reset-password" data-uid="${safeUid}"
+                                    class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-violet-900/60 border border-violet-600/40 text-violet-200 hover:bg-violet-800 transition">
+                                    🔑 Reset hesla
+                                </button>
                             </p>
                             <p class="text-[11px] text-slate-500 mt-0.5">
                                 Výhry: <strong class="text-slate-300">${wins}</strong> • Odehráno: <strong class="text-slate-300">${gamesPlayed}</strong>
@@ -316,6 +336,14 @@ export function renderAdminUsersList() {
                         <button type="button" data-admin-action="edit-nickname" data-uid="${safeUid}"
                             class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition">
                             ✏️ Přezdívka
+                        </button>
+                        <button type="button" data-admin-action="edit-email" data-uid="${safeUid}"
+                            class="px-2.5 py-1.5 rounded-lg bg-sky-950/80 hover:bg-sky-900 border border-sky-700/50 text-sky-200 text-xs font-semibold transition">
+                            📧 E-mail
+                        </button>
+                        <button type="button" data-admin-action="reset-password" data-uid="${safeUid}"
+                            class="px-2.5 py-1.5 rounded-lg bg-violet-950/80 hover:bg-violet-900 border border-violet-600/50 text-violet-200 text-xs font-semibold transition">
+                            🔑 Reset hesla
                         </button>
                         ${userTables.map(t => `
                             <button type="button" data-admin-action="kick" data-table-id="${escapeHtml(t.tableId)}" data-uid="${safeUid}"
@@ -516,6 +544,17 @@ export function renderAdminTablesList() {
     }).join('');
 }
 
+export async function adminCopyUid(uid) {
+    if (!uid) return;
+    try {
+        await navigator.clipboard.writeText(uid);
+        showToast('UID zkopírováno do schránky.', 'success');
+    } catch (_) {
+        showToast(`UID: ${uid}`, 'info');
+    }
+}
+window.adminCopyUid = adminCopyUid;
+
 export async function adminAdjustUserCredits(uid, delta) {
     if (!state.isAdmin || !uid) return;
     const numericDelta = Number(delta);
@@ -610,6 +649,79 @@ export function openAdminEditNicknameModal(uid) {
     });
 }
 window.openAdminEditNicknameModal = openAdminEditNicknameModal;
+
+export function openAdminEditEmailModal(uid) {
+    if (!state.isAdmin || !uid) return;
+    const u = state.allUsersMap?.[uid];
+    if (!u) return;
+
+    openAdminActionModal({
+        title: `📧 Upravit e-mail (${u.nickname || 'Hráč'})`,
+        desc: 'Pozor: bez backend serveru (Cloud Functions) se tímto změní pouze e-mail zobrazený ve Firestore. Přihlašovací e-mail změň také ve Firebase Console → Authentication → Users (UID si zkopíruješ ikonou 📋).',
+        showInput: true,
+        inputLabel: 'E-mail hráče',
+        inputPlaceholder: 'napr. hrac@seznam.cz',
+        inputValue: u.email || '',
+        confirmText: 'Uložit e-mail v databázi',
+        confirmClass: 'bg-sky-600 hover:bg-sky-500 text-white',
+        onConfirm: async (newEmail) => {
+            if (!state.isAdmin) return true;
+            const clean = (newEmail || '').trim().toLowerCase();
+            if (!EMAIL_RE.test(clean)) {
+                showToast('Zadej platnou e-mailovou adresu.', 'error');
+                return false;
+            }
+            await writeUserUpdate(uid, { email: clean });
+            showToast(`E-mail v databázi upraven na „${clean}“. Pro přihlášení ho změň i ve Firebase Authentication.`, 'info');
+            return true;
+        }
+    });
+}
+window.openAdminEditEmailModal = openAdminEditEmailModal;
+
+export function openAdminResetPasswordModal(uid) {
+    if (!state.isAdmin || !uid) return;
+    const u = state.allUsersMap?.[uid];
+    if (!u) return;
+
+    openAdminActionModal({
+        title: `🔑 Odeslat reset hesla (${u.nickname || 'Hráč'})`,
+        desc: 'Firebase pošle uživateli na jeho přihlašovací e-mail oficiální odkaz, přes který si nastaví nové heslo. Ověř, že adresa odpovídá e-mailu ve Firebase Authentication.',
+        showInput: true,
+        inputLabel: 'Přihlašovací e-mail uživatele',
+        inputPlaceholder: 'napr. hrac@seznam.cz',
+        inputValue: u.email || '',
+        confirmText: 'Odeslat odkaz na reset',
+        confirmClass: 'bg-violet-600 hover:bg-violet-500 text-white',
+        onConfirm: async (emailValue) => {
+            if (!state.isAdmin) return true;
+            const targetEmail = (emailValue || '').trim().toLowerCase();
+            if (!EMAIL_RE.test(targetEmail)) {
+                showToast('Zadej platnou e-mailovou adresu.', 'error');
+                return false;
+            }
+            try {
+                await sendPasswordResetEmail(auth, targetEmail);
+                showToast(`Odkaz pro reset hesla byl odeslán na ${targetEmail}.`, 'success');
+                return true;
+            } catch (err) {
+                console.error('Chyba resetu hesla:', err);
+                const code = err?.code || '';
+                if (code === 'auth/invalid-email') {
+                    showToast('Neplatný formát e-mailové adresy.', 'error');
+                } else if (code === 'auth/user-not-found') {
+                    showToast('Uživatel s tímto e-mailem nebyl ve Firebase Authentication nalezen.', 'error');
+                } else if (code === 'auth/too-many-requests') {
+                    showToast('Příliš mnoho požadavků — zkus to za chvíli.', 'error');
+                } else {
+                    showToast('Nepodařilo se odeslat e-mail pro reset hesla.', 'error');
+                }
+                return false;
+            }
+        }
+    });
+}
+window.openAdminResetPasswordModal = openAdminResetPasswordModal;
 
 export function openAdminBanModal(uid) {
     if (!state.isAdmin || !uid || uid === state.currentUser?.uid || state.adminUids?.has(uid)) return;
@@ -800,6 +912,7 @@ export async function openAdminResetModal(tableId) {
                         spectators: [],
                         hostUid: null,
                         gameState: null,
+                        seatHeartbeats: {},
                         totalOut: nextTotalOut,
                         slotState: createDefaultSlotState(Number(latest.bet) || 2),
                         chat
@@ -887,6 +1000,7 @@ export async function openAdminResetModal(tableId) {
                     spectators: [],
                     hostUid: null,
                     gameState: null,
+                    seatHeartbeats: {},
                     ...(usesPokerBets(latest.gameType) ? { playerBets: {}, readyUids: [] } : {}),
                     chat
                 });

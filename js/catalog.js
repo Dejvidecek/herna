@@ -1,0 +1,418 @@
+// Katalog Daily Shopu, customizací (složky podle her) a denních/týdenních výzev
+
+export function getLocalDateKey(date = new Date()) {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+}
+
+export function getPreviousDateKey(dateKey) {
+    const [y, m, d] = String(dateKey || '').split('-').map(Number);
+    if (!y || !m || !d) return '';
+    const dt = new Date(y, m - 1, d);
+    dt.setDate(dt.getDate() - 1);
+    return getLocalDateKey(dt);
+}
+
+// ISO týden (pondělí = začátek týdne)
+export function getWeekKey(date = new Date()) {
+    const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+    const dayNum = d.getUTCDay() || 7;
+    d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+    const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+    const weekNo = Math.ceil((((d - yearStart) / 86400000) + 1) / 7);
+    return `${d.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
+}
+
+export function getMsUntilNextMidnight() {
+    const now = new Date();
+    const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 0);
+    return Math.max(0, next.getTime() - now.getTime());
+}
+
+// Deterministický generátor pro denní rotaci obchodu
+function hashSeed(str) {
+    let h = 2166136261;
+    for (let i = 0; i < str.length; i++) {
+        h ^= str.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+}
+
+function mulberry32(seed) {
+    let a = seed >>> 0;
+    return () => {
+        a |= 0;
+        a = (a + 0x6D2B79F5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+}
+
+function pickSeeded(arr, count, rng) {
+    const copy = [...arr];
+    for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(rng() * (i + 1));
+        [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy.slice(0, Math.min(count, copy.length));
+}
+
+export const RARITY_META = {
+    common: { label: 'Běžné', cls: 'bg-slate-700/70 text-slate-200 border-slate-500/40' },
+    rare: { label: 'Vzácné', cls: 'bg-sky-900/70 text-sky-200 border-sky-400/50' },
+    epic: { label: 'Epické', cls: 'bg-violet-900/70 text-violet-200 border-violet-400/60' },
+    legendary: { label: 'Legendární', cls: 'bg-amber-900/70 text-amber-200 border-amber-400/70' }
+};
+
+export const SHOP_CATEGORIES = {
+    nameplateBg: { label: 'Pozadí jmenovky', icon: '🪪', scope: 'general' },
+    nameColor: { label: 'Barva jména', icon: '🎨', scope: 'general' },
+    nameBadge: { label: 'Emoji k jmenovce', icon: '✨', scope: 'general' },
+    diceSkin: { label: 'Skiny kostek', icon: '🎲', scope: 'dice' },
+    cardSkin: { label: 'Podoba karet', icon: '🃏', scope: 'karty' },
+    frameSkin: { label: 'Rámeček automatu', icon: '🎰', scope: 'automat' }
+};
+
+export const GAME_CUSTOMIZATION_FOLDERS = [
+    { key: 'general', name: 'Jmenovka a profil', icon: '🪪', desc: 'Barva pozadí jmenovky, barva jména a extra emoji viditelné u všech stolů i v žebříčku.' },
+    { key: 'kostky', name: 'Farkle', icon: '🎲', desc: 'Vzhled kostek při hodu ve Farkle — uvidí je i všichni ostatní hráči u stolu.' },
+    { key: 'machacek', name: 'Macháček', icon: '🎲', desc: 'Vzhled kostek v Macháčkovi — při odhalení je uvidí i ostatní hráči.' },
+    { key: 'karty', name: 'Karetní hry', icon: '🃏', desc: 'Rub a motiv karet připravený pro nadcházející karetní hry.' },
+    { key: 'automat', name: 'Výherní automat', icon: '🎰', desc: 'Styl podsvícení a rámečku válců, když sedíš u automatu.' }
+];
+
+export const DEFAULT_CUSTOMIZATION = {
+    nameplateBg: 'bg_default',
+    nameColor: 'color_default',
+    nameBadge: 'badge_none',
+    games: {
+        kostky: { diceSkin: 'dice_classic' },
+        machacek: { diceSkin: 'dice_classic' },
+        karty: { cardSkin: 'card_classic' },
+        automat: { frameSkin: 'frame_classic' }
+    }
+};
+
+export const SHOP_ITEMS = [
+    // --- Pozadí jmenovky ---
+    { id: 'bg_default', category: 'nameplateBg', rarity: 'common', price: 0, name: 'Klasické', desc: 'Výchozí tmavé pozadí.', bgStyle: 'background:linear-gradient(135deg,#1e293b,#0f172a);border-color:rgba(100,116,139,.5);' },
+    { id: 'bg_emerald', category: 'nameplateBg', rarity: 'common', price: 40, name: 'Smaragd', desc: 'Zelený gradient.', bgStyle: 'background:linear-gradient(135deg,#064e3b,#022c22);border-color:rgba(52,211,153,.45);' },
+    { id: 'bg_ruby', category: 'nameplateBg', rarity: 'rare', price: 80, name: 'Rubín', desc: 'Červený žár.', bgStyle: 'background:linear-gradient(135deg,#7f1d1d,#450a0a);border-color:rgba(248,113,113,.5);' },
+    { id: 'bg_sapphire', category: 'nameplateBg', rarity: 'rare', price: 80, name: 'Safír', desc: 'Modrá hloubka.', bgStyle: 'background:linear-gradient(135deg,#1e3a8a,#0c1a4a);border-color:rgba(96,165,250,.5);' },
+    { id: 'bg_gold', category: 'nameplateBg', rarity: 'epic', price: 150, name: 'Zlato', desc: 'Zlatý lesk.', bgStyle: 'background:linear-gradient(135deg,#78350f,#422006);border-color:rgba(251,191,36,.55);' },
+    { id: 'bg_neon', category: 'nameplateBg', rarity: 'legendary', price: 250, name: 'Neon', desc: 'Růžovo-fialový neon.', bgStyle: 'background:linear-gradient(135deg,#4a044e,#1e1b4b);border-color:rgba(232,121,249,.6);box-shadow:0 0 12px rgba(232,121,249,.25);' },
+    { id: 'bg_midnight', category: 'nameplateBg', rarity: 'epic', price: 140, name: 'Půlnoc', desc: 'Tmavě fialová noc.', bgStyle: 'background:linear-gradient(135deg,#312e81,#0f0a2e);border-color:rgba(129,140,248,.5);' },
+    { id: 'bg_forest', category: 'nameplateBg', rarity: 'common', price: 35, name: 'Les', desc: 'Temný les.', bgStyle: 'background:linear-gradient(135deg,#14532d,#052e16);border-color:rgba(74,222,128,.4);' },
+
+    // --- Barva jména ---
+    { id: 'color_default', category: 'nameColor', rarity: 'common', price: 0, name: 'Bílá', desc: 'Výchozí barva.', textStyle: 'color:#f8fafc;' },
+    { id: 'color_amber', category: 'nameColor', rarity: 'common', price: 30, name: 'Jantar', desc: 'Teplá oranžová.', textStyle: 'color:#fbbf24;' },
+    { id: 'color_cyan', category: 'nameColor', rarity: 'common', price: 30, name: 'Tyrkys', desc: 'Světle modrá.', textStyle: 'color:#22d3ee;' },
+    { id: 'color_lime', category: 'nameColor', rarity: 'rare', price: 60, name: 'Limetka', desc: 'Zářivě zelená.', textStyle: 'color:#a3e635;' },
+    { id: 'color_rose', category: 'nameColor', rarity: 'rare', price: 60, name: 'Růže', desc: 'Růžová.', textStyle: 'color:#fb7185;' },
+    { id: 'color_violet', category: 'nameColor', rarity: 'epic', price: 100, name: 'Fialová', desc: 'Hluboká fialová.', textStyle: 'color:#c084fc;' },
+    { id: 'color_gold', category: 'nameColor', rarity: 'legendary', price: 180, name: 'Zlatá', desc: 'Metalické zlato.', textStyle: 'color:#fde68a;text-shadow:0 0 8px rgba(251,191,36,.5);' },
+    { id: 'color_rainbow', category: 'nameColor', rarity: 'legendary', price: 220, name: 'Duhová', desc: 'Animovaný gradient.', textStyle: 'background:linear-gradient(90deg,#f43f5e,#fbbf24,#22d3ee,#a855f7);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;' },
+
+    // --- Emoji badge ---
+    { id: 'badge_none', category: 'nameBadge', rarity: 'common', price: 0, name: 'Bez emoji', desc: 'Žádné extra emoji.', emoji: '' },
+    { id: 'badge_star', category: 'nameBadge', rarity: 'common', price: 25, name: 'Hvězda', desc: '⭐', emoji: '⭐' },
+    { id: 'badge_fire', category: 'nameBadge', rarity: 'common', price: 25, name: 'Oheň', desc: '🔥', emoji: '🔥' },
+    { id: 'badge_crown', category: 'nameBadge', rarity: 'rare', price: 70, name: 'Koruna', desc: '👑', emoji: '👑' },
+    { id: 'badge_diamond', category: 'nameBadge', rarity: 'epic', price: 120, name: 'Diamant', desc: '💎', emoji: '💎' },
+    { id: 'badge_rocket', category: 'nameBadge', rarity: 'rare', price: 55, name: 'Raketa', desc: '🚀', emoji: '🚀' },
+    { id: 'badge_skull', category: 'nameBadge', rarity: 'epic', price: 110, name: 'Lebka', desc: '💀', emoji: '💀' },
+    { id: 'badge_trophy', category: 'nameBadge', rarity: 'legendary', price: 200, name: 'Trofej', desc: '🏆', emoji: '🏆' },
+
+    // --- Skiny kostek ---
+    { id: 'dice_classic', category: 'diceSkin', rarity: 'common', price: 0, name: 'Klasické', desc: 'Bílé kostky s černými tečkami.' },
+    { id: 'dice_red', category: 'diceSkin', rarity: 'common', price: 50, name: 'Červené', desc: 'Červený plast.' },
+    { id: 'dice_blue', category: 'diceSkin', rarity: 'common', price: 50, name: 'Modré', desc: 'Modrý plast.' },
+    { id: 'dice_gold', category: 'diceSkin', rarity: 'epic', price: 160, name: 'Zlaté', desc: 'Zlatý kovový vzhled.' },
+    { id: 'dice_neon', category: 'diceSkin', rarity: 'legendary', price: 280, name: 'Neonové', desc: 'Světle růžový neon.' },
+    { id: 'dice_obsidian', category: 'diceSkin', rarity: 'epic', price: 150, name: 'Obsidián', desc: 'Černé s bílými tečkami.' },
+    { id: 'dice_emerald', category: 'diceSkin', rarity: 'rare', price: 90, name: 'Smaragdové', desc: 'Zelený kámen.' },
+    { id: 'dice_ice', category: 'diceSkin', rarity: 'rare', price: 90, name: 'Ledové', desc: 'Světle modrý led.' },
+
+    // --- Karty ---
+    { id: 'card_classic', category: 'cardSkin', rarity: 'common', price: 0, name: 'Klasické', desc: 'Standardní rub.', previewStyle: 'background:linear-gradient(145deg,#1e3a8a,#1e40af);border-color:#3b82f6;' },
+    { id: 'card_red', category: 'cardSkin', rarity: 'common', price: 45, name: 'Červený rub', desc: 'Červený vzor.', previewStyle: 'background:linear-gradient(145deg,#7f1d1d,#991b1b);border-color:#ef4444;' },
+    { id: 'card_gold', category: 'cardSkin', rarity: 'epic', price: 140, name: 'Zlatý rub', desc: 'Zlatý motiv.', previewStyle: 'background:linear-gradient(145deg,#78350f,#a16207);border-color:#fbbf24;' },
+    { id: 'card_neon', category: 'cardSkin', rarity: 'legendary', price: 240, name: 'Neonový rub', desc: 'Fialový neon.', previewStyle: 'background:linear-gradient(145deg,#4a044e,#7e22ce);border-color:#e879f9;box-shadow:0 0 10px rgba(232,121,249,.35);' },
+
+    // --- Rámeček automatu ---
+    { id: 'frame_classic', category: 'frameSkin', rarity: 'common', price: 0, name: 'Klasický', desc: 'Výchozí rámeček.', frameStyle: 'border-color:#475569;box-shadow:inset 0 0 20px rgba(0,0,0,.5);' },
+    { id: 'frame_gold', category: 'frameSkin', rarity: 'epic', price: 130, name: 'Zlatý', desc: 'Zlaté podsvícení.', frameStyle: 'border-color:#fbbf24;box-shadow:0 0 18px rgba(251,191,36,.35),inset 0 0 20px rgba(0,0,0,.4);' },
+    { id: 'frame_neon', category: 'frameSkin', rarity: 'legendary', price: 220, name: 'Neonový', desc: 'Růžový neon.', frameStyle: 'border-color:#e879f9;box-shadow:0 0 20px rgba(232,121,249,.4),inset 0 0 20px rgba(0,0,0,.4);' },
+    { id: 'frame_ice', category: 'frameSkin', rarity: 'rare', price: 85, name: 'Ledový', desc: 'Modré podsvícení.', frameStyle: 'border-color:#22d3ee;box-shadow:0 0 16px rgba(34,211,238,.3),inset 0 0 20px rgba(0,0,0,.4);' }
+];
+
+export const SHOP_ITEM_MAP = Object.fromEntries(SHOP_ITEMS.map(i => [i.id, i]));
+
+export function getItemsByCategory(category) {
+    return SHOP_ITEMS.filter(i => i.category === category);
+}
+
+/** Denní rotace – každý den jiná nabídka (deterministicky podle data). */
+export function getDailyShopItems(dateKey = getLocalDateKey()) {
+    const seed = hashSeed(`shop-${dateKey}`);
+    const rng = mulberry32(seed);
+
+    const pools = {
+        nameplateBg: getItemsByCategory('nameplateBg').filter(i => i.price > 0),
+        nameColor: getItemsByCategory('nameColor').filter(i => i.price > 0),
+        nameBadge: getItemsByCategory('nameBadge').filter(i => i.price > 0),
+        diceSkin: getItemsByCategory('diceSkin').filter(i => i.price > 0),
+        cardSkin: getItemsByCategory('cardSkin').filter(i => i.price > 0),
+        frameSkin: getItemsByCategory('frameSkin').filter(i => i.price > 0)
+    };
+
+    const selected = [
+        ...pickSeeded(pools.nameplateBg, 2, rng),
+        ...pickSeeded(pools.nameColor, 2, rng),
+        ...pickSeeded(pools.nameBadge, 2, rng),
+        ...pickSeeded(pools.diceSkin, 2, rng),
+        ...pickSeeded(pools.cardSkin, 1, rng),
+        ...pickSeeded(pools.frameSkin, 1, rng)
+    ];
+
+    return selected;
+}
+
+export function resolveUserCustomization(userProfile) {
+    const inv = new Set(Array.isArray(userProfile?.inventory) ? userProfile.inventory : []);
+    const raw = (userProfile?.customization && typeof userProfile.customization === 'object')
+        ? userProfile.customization
+        : {};
+
+    const pick = (id, fallback) => {
+        if (id && (id.endsWith('_default') || id === 'badge_none' || inv.has(id))) return id;
+        return fallback;
+    };
+
+    const games = {
+        kostky: {
+            diceSkin: pick(raw.games?.kostky?.diceSkin, DEFAULT_CUSTOMIZATION.games.kostky.diceSkin)
+        },
+        machacek: {
+            diceSkin: pick(raw.games?.machacek?.diceSkin, DEFAULT_CUSTOMIZATION.games.machacek.diceSkin)
+        },
+        karty: {
+            cardSkin: pick(raw.games?.karty?.cardSkin, DEFAULT_CUSTOMIZATION.games.karty.cardSkin)
+        },
+        automat: {
+            frameSkin: pick(raw.games?.automat?.frameSkin, DEFAULT_CUSTOMIZATION.games.automat.frameSkin)
+        }
+    };
+
+    return {
+        nameplateBg: pick(raw.nameplateBg, DEFAULT_CUSTOMIZATION.nameplateBg),
+        nameColor: pick(raw.nameColor, DEFAULT_CUSTOMIZATION.nameColor),
+        nameBadge: pick(raw.nameBadge, DEFAULT_CUSTOMIZATION.nameBadge),
+        games
+    };
+}
+
+export function getNameplateStyles(customization) {
+    const bg = SHOP_ITEM_MAP[customization?.nameplateBg] || SHOP_ITEM_MAP.bg_default;
+    const color = SHOP_ITEM_MAP[customization?.nameColor] || SHOP_ITEM_MAP.color_default;
+    const badge = SHOP_ITEM_MAP[customization?.nameBadge] || SHOP_ITEM_MAP.badge_none;
+    return {
+        bgStyle: bg.bgStyle || '',
+        textStyle: color.textStyle || '',
+        badgeEmoji: badge.emoji || ''
+    };
+}
+
+export function getCardSkinPreviewStyle(skinId) {
+    const item = SHOP_ITEM_MAP[skinId] || SHOP_ITEM_MAP.card_classic;
+    return item.previewStyle || SHOP_ITEM_MAP.card_classic.previewStyle;
+}
+
+/** SVG kostka se skinem – viditelné i ostatním hráčům. */
+export function renderStyledDiceSVG(value, skinId = 'dice_classic', selected = false, sizeClass = 'w-12 h-12') {
+    const v = Math.max(1, Math.min(6, Math.floor(Number(value) || 1)));
+    const skin = String(skinId || 'dice_classic');
+
+    const palettes = {
+        dice_classic: { face: '#f8fafc', pip: '#0f172a', edge: '#94a3b8' },
+        dice_red: { face: '#ef4444', pip: '#fff', edge: '#b91c1c' },
+        dice_blue: { face: '#3b82f6', pip: '#fff', edge: '#1d4ed8' },
+        dice_gold: { face: '#fbbf24', pip: '#422006', edge: '#b45309' },
+        dice_neon: { face: '#f0abfc', pip: '#4a044e', edge: '#e879f9' },
+        dice_obsidian: { face: '#1e293b', pip: '#e2e8f0', edge: '#0f172a' },
+        dice_emerald: { face: '#10b981', pip: '#022c22', edge: '#047857' },
+        dice_ice: { face: '#a5f3fc', pip: '#0e7490', edge: '#22d3ee' }
+    };
+    const p = palettes[skin] || palettes.dice_classic;
+
+    const pipPositions = {
+        1: [[50, 50]],
+        2: [[28, 28], [72, 72]],
+        3: [[28, 28], [50, 50], [72, 72]],
+        4: [[28, 28], [72, 28], [28, 72], [72, 72]],
+        5: [[28, 28], [72, 28], [50, 50], [28, 72], [72, 72]],
+        6: [[28, 28], [72, 28], [28, 50], [72, 50], [28, 72], [72, 72]]
+    };
+
+    const pips = (pipPositions[v] || pipPositions[1])
+        .map(([cx, cy]) => `<circle cx="${cx}" cy="${cy}" r="8" fill="${p.pip}"/>`)
+        .join('');
+
+    const selRing = selected
+        ? `<rect x="2" y="2" width="96" height="96" rx="16" fill="none" stroke="#fbbf24" stroke-width="4"/>`
+        : '';
+
+    return `
+        <svg class="${sizeClass}" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <rect x="6" y="6" width="88" height="88" rx="14" fill="${p.face}" stroke="${p.edge}" stroke-width="3"/>
+            ${pips}
+            ${selRing}
+        </svg>
+    `;
+}
+
+// ========== VÝZVY ==========
+
+export const CHALLENGES_DAILY = [
+    {
+        id: 'daily_claim_credits',
+        period: 'daily',
+        icon: '🎁',
+        title: 'Denní kredity',
+        desc: 'Vyzvedni si denní kredity.',
+        target: 1,
+        reward: 10,
+        metric: 'daily_claim'
+    },
+    {
+        id: 'daily_play_2',
+        period: 'daily',
+        icon: '🎮',
+        title: 'Dvě partie',
+        desc: 'Dohraj 2 libovolné hry (Farkle / Macháček / Automat).',
+        target: 2,
+        reward: 15,
+        metric: 'play_game'
+    },
+    {
+        id: 'daily_farkle_win',
+        period: 'daily',
+        icon: '🎲',
+        title: 'Farkle vítěz',
+        desc: 'Vyhraj 1 hru Farkle.',
+        target: 1,
+        reward: 20,
+        metric: 'farkle_win'
+    },
+    {
+        id: 'daily_farkle_bust_streak',
+        period: 'daily',
+        icon: '💥',
+        title: 'Série nic',
+        desc: '3× po sobě nehodit nic ve Farkle (bust).',
+        target: 3,
+        reward: 50,
+        metric: 'farkle_bust_streak'
+    },
+    {
+        id: 'daily_machacek_win',
+        period: 'daily',
+        icon: '🃏',
+        title: 'Macháček mistr',
+        desc: 'Vyhraj 1 hru Macháček.',
+        target: 1,
+        reward: 20,
+        metric: 'machacek_win'
+    },
+    {
+        id: 'daily_slot_spins',
+        period: 'daily',
+        icon: '🎰',
+        title: 'Točitel',
+        desc: 'Proveď 10 otoček na automatu.',
+        target: 10,
+        reward: 15,
+        metric: 'slot_spin'
+    },
+    {
+        id: 'daily_hot_dice',
+        period: 'daily',
+        icon: '🔥',
+        title: 'Hot dice',
+        desc: 'Získej 1× hot dice ve Farkle.',
+        target: 1,
+        reward: 25,
+        metric: 'farkle_hot_dice'
+    }
+];
+
+export const CHALLENGES_WEEKLY = [
+    {
+        id: 'weekly_claim_streak_7',
+        period: 'weekly',
+        icon: '📅',
+        title: '7 dní v řadě',
+        desc: '7 dní po sobě vyzvedni denní kredity.',
+        target: 7,
+        reward: 50,
+        metric: 'daily_claim_streak'
+    },
+    {
+        id: 'weekly_farkle_wins_3',
+        period: 'weekly',
+        icon: '🎲',
+        title: 'Farkle dominátor',
+        desc: 'Vyhraj 3 hry Farkle.',
+        target: 3,
+        reward: 40,
+        metric: 'farkle_win'
+    },
+    {
+        id: 'weekly_play_10',
+        period: 'weekly',
+        icon: '🏆',
+        title: 'Hráč týdne',
+        desc: 'Dohraj 10 her (jakýchkoli).',
+        target: 10,
+        reward: 35,
+        metric: 'play_game'
+    },
+    {
+        id: 'weekly_machacek_reveal',
+        period: 'weekly',
+        icon: '👀',
+        title: 'Odhalovač',
+        desc: 'Vyhraj 2 hry Macháček odhalením.',
+        target: 2,
+        reward: 30,
+        metric: 'machacek_reveal_win'
+    },
+    {
+        id: 'weekly_duel_wins',
+        period: 'weekly',
+        icon: '⚔️',
+        title: 'Duelant',
+        desc: 'Vyhraj 2 soukromé duely 1v1.',
+        target: 2,
+        reward: 30,
+        metric: 'duel_win'
+    },
+    {
+        id: 'weekly_slot_win_5',
+        period: 'weekly',
+        icon: '⭐',
+        title: 'Štěstěna u válců',
+        desc: 'Získej 5 výherních otoček na automatu.',
+        target: 5,
+        reward: 25,
+        metric: 'slot_win'
+    }
+];
+
+export const ALL_CHALLENGES = [...CHALLENGES_DAILY, ...CHALLENGES_WEEKLY];
+export const CHALLENGE_MAP = Object.fromEntries(ALL_CHALLENGES.map(c => [c.id, c]));

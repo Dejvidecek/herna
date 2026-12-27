@@ -20,6 +20,10 @@ export const state = {
     adminActiveTab: 'users',
     pendingAdminConfirmHandler: null,
 
+    // Duely / presence
+    pendingDuelTargetUid: null,
+    unsubscribeDuels: null,
+
     // Stav animace a zvuku Výherního automatu
     slotSoundEnabled: true,
     slotAudioCtx: null,
@@ -33,7 +37,7 @@ export const state = {
 
 export const AVATARS = ['😎', '🤠', '🦊', '🦁', '🐼', '🐸', '🤖', '👻', '🧙', '🧛', '🥷', '👑'];
 
-// Pravidla sázek (poker styl s bočními banky — Farkle i Macháček)
+// Pravidla Farkle (původně Souboj kostek)
 export const FARKLE_BETS = [2, 5, 10, 20];
 export const FARKLE_TARGET = 4000;
 
@@ -67,7 +71,7 @@ export const FIXED_TABLES_CONFIG = [
         name: 'Macháček',
         gameType: 'machacek',
         icon: '🃏',
-        desc: 'Klasická česká blafovací hra se 2 kostkami na vyřazování. Každý sází za své (boční banky).',
+        desc: 'Klasická česká blafovací hra se 2 kostkami na vyřazování.',
         defaultBet: 2,
         accent: 'amber'
     },
@@ -205,12 +209,10 @@ export function createDefaultTableData(cfg) {
             createdAt: Date.now()
         };
     }
-
-    const usesPokerBets = cfg.gameType === 'kostky' || cfg.gameType === 'machacek';
     const base = {
         name: cfg.name,
         gameType: cfg.gameType,
-        bet: usesPokerBets ? normalizeFarkleBet(cfg.defaultBet) : cfg.defaultBet,
+        bet: cfg.gameType === 'kostky' ? normalizeFarkleBet(cfg.defaultBet) : cfg.defaultBet,
         hostUid: null,
         status: 'waiting',
         pot: 0,
@@ -225,7 +227,7 @@ export function createDefaultTableData(cfg) {
         }],
         createdAt: Date.now()
     };
-    if (usesPokerBets) {
+    if (cfg.gameType === 'kostky') {
         base.playerBets = {};
         base.readyUids = [];
     }

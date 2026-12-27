@@ -1,4 +1,9 @@
 import { state, AVATARS, MACHACEK_ORDER } from './state.js';
+import {
+    renderStyledDiceSVG,
+    getNameplateStyles,
+    getUserEquippedDiceSkin
+} from './catalog.js';
 
 export function escapeHtml(str) {
     return String(str ?? '')
@@ -38,6 +43,23 @@ export function getTimeUntilMidnightStr() {
     return `${h}:${m}:${s}`;
 }
 
+export function formatRelativeTime(ts) {
+    const num = Number(ts);
+    if (!Number.isFinite(num) || num <= 0) return '';
+    const diffSec = Math.max(0, Math.floor((Date.now() - num) / 1000));
+    if (diffSec < 60) return 'právě teď';
+    const diffMin = Math.floor(diffSec / 60);
+    if (diffMin < 60) return `před ${diffMin} min`;
+    const diffH = Math.floor(diffMin / 60);
+    if (diffH < 24) return `před ${diffH} hod`;
+    const d = new Date(num);
+    const day = String(d.getDate()).padStart(2, '0');
+    const month = String(d.getMonth() + 1).padStart(2, '0');
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    return `${day}.${month}. ${hh}:${mm}`;
+}
+
 export function updateDailyRewardButton() {
     const btn = document.getElementById('daily-reward-btn');
     if (!btn || !state.userProfile) return;
@@ -74,24 +96,71 @@ export function showToast(message, type = 'info') {
     }, 3400);
 }
 
-export function renderDiceSVG(value, animate = false, sizeClass = 'w-16 h-16 sm:w-20 sm:h-20') {
-    const pipCoords = {
-        1: [[50, 50]],
-        2: [[28, 28], [72, 72]],
-        3: [[28, 28], [50, 50], [72, 72]],
-        4: [[28, 28], [72, 28], [28, 72], [72, 72]],
-        5: [[28, 28], [72, 28], [50, 50], [28, 72], [72, 72]],
-        6: [[28, 24], [72, 24], [28, 50], [72, 50], [28, 76], [72, 76]]
-    };
-    const pips = (pipCoords[value] || pipCoords[1])
-        .map(([cx, cy]) => `<circle cx="${cx}" cy="${cy}" r="9" fill="#0f172a" />`)
-        .join('');
+// ---------- Pomocníci pro uživatelské customizace (viditelné všem) ----------
+
+export function getUserByUid(uid, fallbackUser = null) {
+    if (uid && state.allUsersMap?.[uid]) return state.allUsersMap[uid];
+    if (uid && state.currentUser?.uid === uid && state.userProfile) return state.userProfile;
+    return fallbackUser;
+}
+
+export function getPlayerDiceSkin(uid, gameType = 'kostky', fallbackSkin = 'dice_classic') {
+    const userObj = getUserByUid(uid);
+    if (!userObj) return fallbackSkin;
+    return getUserEquippedDiceSkin(userObj, gameType) || fallbackSkin;
+}
+
+export function renderStyledName(userOrUid, fallbackName = 'Hráč') {
+    const userObj = typeof userOrUid === 'string'
+        ? getUserByUid(userOrUid)
+        : (userOrUid?.uid ? getUserByUid(userOrUid.uid, userOrUid) : userOrUid);
+    const name = escapeHtml(userObj?.nickname || fallbackName);
+    const np = getNameplateStyles(userObj?.customization);
+    const badge = np.badgeEmoji ? ` <span class="align-middle" aria-hidden="true">${escapeHtml(np.badgeEmoji)}</span>` : '';
+    return `<span style="${np.textStyle}">${name}</span>${badge}`;
+}
+
+export function renderPlayerNameplate(userOrUid, {
+    fallbackName = 'Hráč',
+    fallbackAvatar = '😎',
+    subtitleHtml = '',
+    rightHtml = '',
+    extraClasses = '',
+    showAdminShield = false,
+    showMeTag = false
+} = {}) {
+    const uid = typeof userOrUid === 'string' ? userOrUid : userOrUid?.uid;
+    const userObj = getUserByUid(uid, typeof userOrUid === 'object' ? userOrUid : null);
+    const np = getNameplateStyles(userObj?.customization);
+    const avatar = escapeHtml(userObj?.avatar || fallbackAvatar);
+    const name = escapeHtml(userObj?.nickname || fallbackName);
+    const isAdmin = Boolean(showAdminShield && uid && state.adminUids?.has(uid));
+    const isMe = Boolean(showMeTag && uid && state.currentUser?.uid === uid);
+
     return `
-        <svg viewBox="0 0 100 100" class="${sizeClass} ${animate ? 'animate-dice' : ''} drop-shadow-xl">
-            <rect x="4" y="4" width="92" height="92" rx="18" fill="#f8fafc" stroke="#cbd5e1" stroke-width="4" />
-            ${pips}
-        </svg>
+        <div class="rounded-xl border px-3 py-2 flex items-center justify-between gap-2 ${extraClasses}" style="${np.bgStyle}">
+            <div class="flex items-center gap-2 min-w-0">
+                <span class="text-lg shrink-0">${avatar}</span>
+                <div class="min-w-0">
+                    <p class="text-sm font-extrabold truncate flex items-center gap-1">
+                        <span class="truncate" style="${np.textStyle}">${name}</span>
+                        ${np.badgeEmoji ? `<span class="shrink-0 text-sm">${escapeHtml(np.badgeEmoji)}</span>` : ''}
+                        ${isAdmin ? '<span title="Správce Doupěte" class="text-[11px] text-violet-300 shrink-0">🛡️</span>' : ''}
+                        ${isMe ? '<span class="text-[10px] text-emerald-300 shrink-0">(ty)</span>' : ''}
+                    </p>
+                    ${subtitleHtml ? `<div class="text-[11px] text-slate-300/80">${subtitleHtml}</div>` : ''}
+                </div>
+            </div>
+            ${rightHtml ? `<div class="shrink-0">${rightHtml}</div>` : ''}
+        </div>
     `;
+}
+
+// ---------- Vykreslování kostek (se skiny z Daily Shopu) ----------
+
+export function renderDiceSVG(value, animate = false, sizeClass = 'w-16 h-16 sm:w-20 sm:h-20', skinId = 'dice_classic') {
+    const svg = renderStyledDiceSVG(value, skinId, false, sizeClass);
+    return animate ? svg.replace('select-none', 'select-none animate-dice') : svg;
 }
 
 export function formatMachacekValue(d1, d2) {
