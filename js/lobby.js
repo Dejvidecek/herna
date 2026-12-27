@@ -233,13 +233,13 @@ export function renderFixedTables() {
         }
 
         // Standardní multiplayerové stoly (Farkle, Macháček)
-        const isFarkle = cfg.gameType === 'kostky';
+        const usesPokerBets = cfg.gameType === 'kostky' || cfg.gameType === 'machacek';
         const isPlaying = room?.status === 'playing';
         const isRoundEnd = room?.status === 'round_end';
         const isActiveGame = isPlaying || isRoundEnd;
         const isFull = playersCount >= 6;
         const isMeSeated = Boolean(state.currentUser && players.some(p => p?.uid === state.currentUser.uid));
-        const minBet = isFarkle ? 2 : bet;
+        const minBet = usesPokerBets ? 2 : bet;
         const canAfford = userCredits >= minBet;
 
         const statusBadge = isPlaying
@@ -281,7 +281,7 @@ export function renderFixedTables() {
                     <div class="flex flex-wrap items-center gap-3 pt-1 text-xs text-slate-300">
                         <span>👥 Hráči: <strong class="text-white">${playersCount}/6</strong></span>
                         <span>👀 Diváci: <strong class="text-white">${specsCount}</strong></span>
-                        <span>🪙 Sázka: <strong class="text-amber-400">${isFarkle ? '2–20 (vlastní)' : bet}</strong></span>
+                        <span>🪙 Sázka: <strong class="text-amber-400">${usesPokerBets ? '2–20 (vlastní)' : bet}</strong></span>
                     </div>
                     ${!canAfford && !isActiveGame && !isMeSeated ? `<p class="text-[11px] text-rose-300">Nemáš dost kreditů (${minBet} 🪙) — vstoupíš jako divák.</p>` : ''}
                 </div>
