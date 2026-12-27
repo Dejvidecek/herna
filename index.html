@@ -33,7 +33,7 @@
     </div>
 
     <!-- Obrazovka ZABANOVANÉHO účtu -->
-    <div id="banned-screen" class="hidden fixed inset-0 z-50 bg-[#090d16]/98 backdrop-blur-md flex items-center justify-center p-4">
+    <div id="banned-screen" class="hidden fixed inset-0 z-50 bg-[#090d16]/95 backdrop-blur-md flex items-center justify-center p-4">
         <div class="bg-slate-900 border border-rose-700/70 rounded-2xl max-w-md w-full p-6 sm:p-8 shadow-2xl text-center space-y-4">
             <div class="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-rose-950 border border-rose-700 text-3xl shadow-lg">
                 🚫
@@ -225,12 +225,12 @@
     <!-- HLAVNÍ OBSAH: LOBBY -->
     <main id="lobby-view" class="hidden flex-1 max-w-7xl w-full mx-auto px-4 py-6 space-y-8">
 
-        <!-- Banner pokud má hráč 0 kreditů -->
+        <!-- Banner pokud má hráč nedostatek kreditů -->
         <div id="zero-credits-banner" class="hidden bg-rose-950/60 border border-rose-700/60 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
             <div class="flex items-center gap-3">
                 <span class="text-2xl">👀</span>
                 <div>
-                    <h3 class="font-bold text-rose-200">Došly ti kredity!</h3>
+                    <h3 class="font-bold text-rose-200">Nemáš dost kreditů ke hře (min. 2 🪙)!</h3>
                     <p class="text-sm text-rose-300/90">Nemůžeš si přisednout jako hráč, dokud si zítra nevyzvedneš denní odměnu. Můžeš ale sledovat kamarády jako <strong>Divák</strong>!</p>
                 </div>
             </div>
@@ -585,7 +585,7 @@
             <div class="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
                 <div id="admin-panel-users" class="space-y-4">
                     <div class="flex flex-col sm:flex-row gap-2.5">
-                        <input type="text" id="admin-user-search" placeholder="Hledat hráče podle přezdívky nebo UID..."
+                        <input type="text" id="admin-user-search" placeholder="Hledat hráče podle přezdívky, e-mailu nebo UID..."
                             class="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-violet-400">
                         <select id="admin-user-filter"
                             class="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-200 font-semibold focus:outline-none focus:border-violet-400">
