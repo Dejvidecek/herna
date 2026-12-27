@@ -1,12 +1,14 @@
 import {
     auth,
+    db,
+    runTransaction,
+    roomDoc,
     createUserWithEmailAndPassword,
     signInWithEmailAndPassword,
     sendPasswordResetEmail,
     onAuthStateChanged,
     setDoc,
     userDoc,
-    writeRoomUpdate,
     writeUserUpdate
 } from './firebase.js';
 import { state } from './state.js';
@@ -39,45 +41,71 @@ async function sendChatMessage(tableId, inputId) {
     const input = document.getElementById(inputId);
     if (!input) return;
     const text = input.value.trim();
-    if (!text || !state.currentUser || !state.userProfile || !state.currentRoomData || state.currentRoomId !== tableId) {
+    if (
+        !text ||
+        !state.currentUser ||
+        !state.userProfile ||
+        state.userProfile.banned ||
+        !state.currentRoomData ||
+        state.currentRoomId !== tableId
+    ) {
         return;
     }
 
-    const isPlayer = (state.currentRoomData.players || []).some(p => p.uid === state.currentUser.uid);
-    const role = isPlayer ? 'Hráč' : 'Divák';
-    const nextChat = [
-        ...(state.currentRoomData.chat || []).slice(-39),
-        {
-            sender: state.userProfile.nickname || 'Hráč',
-            avatar: state.userProfile.avatar || '😎',
-            role,
-            text: text.slice(0, 160),
-            time: Date.now(),
-            system: false
-        }
-    ];
+    const myUid = state.currentUser.uid;
+    const sender = state.userProfile.nickname || 'Hráč';
+    const avatar = state.userProfile.avatar || '😎';
+    const messageText = text.slice(0, 160);
 
     input.value = '';
     try {
-        await writeRoomUpdate(tableId, { chat: nextChat });
+        await runTransaction(db, async (tx) => {
+            const ref = roomDoc(tableId);
+            const snap = await tx.get(ref);
+            if (!snap.exists()) return;
+            if (!state.currentUser || state.currentUser.uid !== myUid || state.currentRoomId !== tableId) return;
+
+            const latest = snap.data();
+            const isPlayer = (latest.players || []).some(p => p.uid === myUid);
+            const role = isPlayer ? 'Hráč' : 'Divák';
+            const baseChat = Array.isArray(latest.chat) ? latest.chat : [];
+            const nextChat = [
+                ...baseChat.slice(-39),
+                {
+                    sender,
+                    avatar,
+                    role,
+                    text: messageText,
+                    time: Date.now(),
+                    system: false
+                }
+            ];
+
+            tx.update(ref, { chat: nextChat });
+        });
     } catch (err) {
-        console.error("Chyba odeslání zprávy:", err);
-        showToast("Zprávu se nepodařilo odeslat.", "error");
+        console.error('Chyba odeslání zprávy:', err);
+        if (!input.value) input.value = text;
+        showToast('Zprávu se nepodařilo odeslat.', 'error');
     }
 }
 
 function openProfileModal() {
-    if (!state.userProfile) return;
-    document.getElementById('profile-nickname-input').value = state.userProfile.nickname || '';
+    if (!state.userProfile || state.userProfile.banned) return;
+    const nickInput = document.getElementById('profile-nickname-input');
+    const modal = document.getElementById('profile-modal');
+    if (!nickInput || !modal) return;
+
+    nickInput.value = state.userProfile.nickname || '';
     state.profileSelectedAvatar = state.userProfile.avatar || '😎';
     renderAvatarPicker('profile-avatar-picker', state.profileSelectedAvatar, (av) => {
         state.profileSelectedAvatar = av;
     });
-    document.getElementById('profile-modal').classList.remove('hidden');
+    modal.classList.remove('hidden');
 }
 
 function closeProfileModal() {
-    document.getElementById('profile-modal').classList.add('hidden');
+    document.getElementById('profile-modal')?.classList.add('hidden');
 }
 
 function initUIEvents() {
@@ -87,61 +115,91 @@ function initUIEvents() {
     });
 
     // Přepínač Přihlášení / Registrace
-    document.getElementById('tab-login-btn').addEventListener('click', () => switchAuthTab('login'));
-    document.getElementById('tab-register-btn').addEventListener('click', () => switchAuthTab('register'));
+    document.getElementById('tab-login-btn')?.addEventListener('click', () => switchAuthTab('login'));
+    document.getElementById('tab-register-btn')?.addEventListener('click', () => switchAuthTab('register'));
 
     // Síla hesla při registraci
-    document.getElementById('reg-password').addEventListener('input', (e) => {
+    document.getElementById('reg-password')?.addEventListener('input', (e) => {
         updatePasswordStrength(e.target.value);
     });
 
     // Přihlášení
-    document.getElementById('login-form').addEventListener('submit', async (e) => {
+    document.getElementById('login-form')?.addEventListener('submit', async (e) => {
         e.preventDefault();
+        if (isRegistering) return;
         hideAuthError();
-        const email = document.getElementById('login-email').value.trim();
-        const password = document.getElementById('login-password').value;
-        const btn = document.getElementById('login-submit-btn');
 
-        btn.disabled = true;
-        btn.textContent = 'Přihlašuji...';
+        const email = (document.getElementById('login-email')?.value || '').trim();
+        const passwordEl = document.getElementById('login-password');
+        const password = passwordEl?.value || '';
+        const btn = document.getElementById('login-submit-btn');
+        if (btn?.disabled) return;
+
+        if (!email || !password) {
+            showAuthError('Zadej prosím e-mail i heslo.');
+            return;
+        }
+
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = 'Přihlašuji...';
+        }
         try {
             await signInWithEmailAndPassword(auth, email, password);
+            if (passwordEl) passwordEl.value = '';
         } catch (err) {
             showAuthError(mapAuthError(err.code));
         } finally {
-            btn.disabled = false;
-            btn.textContent = 'Přihlásit se do Doupěte';
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = 'Přihlásit se do Doupěte';
+            }
         }
     });
 
     // Zapomenuté heslo
-    document.getElementById('forgot-password-btn').addEventListener('click', async () => {
+    document.getElementById('forgot-password-btn')?.addEventListener('click', async (e) => {
         hideAuthError();
-        const email = document.getElementById('login-email').value.trim();
+        const btn = e.currentTarget;
+        if (btn.disabled) return;
+
+        const email = (document.getElementById('login-email')?.value || '').trim();
         if (!email) {
             showAuthError('Zadej prosím nejprve svůj e-mail do pole výše.');
             return;
         }
+
+        const origText = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = 'Odesílám...';
         try {
             await sendPasswordResetEmail(auth, email);
             showToast('Odkaz pro obnovení hesla byl odeslán na tvůj e-mail.', 'success');
         } catch (err) {
             showAuthError(mapAuthError(err.code));
+        } finally {
+            btn.disabled = false;
+            btn.textContent = origText;
         }
     });
 
     // Registrace
-    document.getElementById('register-form').addEventListener('submit', async (e) => {
+    document.getElementById('register-form')?.addEventListener('submit', async (e) => {
         e.preventDefault();
+        if (isRegistering) return;
         hideAuthError();
-        const nickname = document.getElementById('reg-nickname').value.trim();
-        const email = document.getElementById('reg-email').value.trim();
-        const password = document.getElementById('reg-password').value;
-        const confirm = document.getElementById('reg-password-confirm').value;
+
+        const nickname = (document.getElementById('reg-nickname')?.value || '').trim();
+        const email = (document.getElementById('reg-email')?.value || '').trim();
+        const password = document.getElementById('reg-password')?.value || '';
+        const confirm = document.getElementById('reg-password-confirm')?.value || '';
 
         if (nickname.length < 3 || nickname.length > 20) {
             showAuthError('Přezdívka musí mít 3 až 20 znaků.');
+            return;
+        }
+        if (!email) {
+            showAuthError('Zadej prosím platný e-mail.');
             return;
         }
         if (password.length < 6) {
@@ -154,11 +212,17 @@ function initUIEvents() {
         }
 
         const btn = document.getElementById('register-submit-btn');
-        btn.disabled = true;
-        btn.textContent = 'Zakládám účet...';
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = 'Zakládám účet...';
+        }
         isRegistering = true;
+        let createdUser = null;
+        let profileSaved = false;
+
         try {
             const cred = await createUserWithEmailAndPassword(auth, email, password);
+            createdUser = cred.user;
             const newProfile = {
                 nickname,
                 email,
@@ -172,65 +236,82 @@ function initUIEvents() {
                 createdAt: Date.now()
             };
             await setDoc(userDoc(cred.user.uid), newProfile);
+            profileSaved = true;
             await handleSignedInUser(cred.user);
+            e.target.reset();
+            updatePasswordStrength('');
             showToast('🎉 Účet vytvořen! Do začátku jsi získal 10 kreditů.', 'gold');
         } catch (err) {
-            showAuthError(mapAuthError(err.code));
+            console.error('Chyba registrace:', err);
+            if (profileSaved) {
+                showAuthError('Účet byl vytvořen, ale nepodařilo se načíst aplikaci. Obnov prosím stránku nebo se přihlas.');
+            } else if (createdUser) {
+                showAuthError('Účet se vytvořil, ale nepodařilo se uložit profil do databáze. Zkus obnovit stránku nebo se přihlásit.');
+            } else {
+                showAuthError(mapAuthError(err.code));
+            }
         } finally {
             isRegistering = false;
-            btn.disabled = false;
-            btn.textContent = 'Vytvořit účet (+10 kreditů)';
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = 'Vytvořit účet (+10 kreditů)';
+            }
         }
     });
 
     // Navigace a hlavička
-    document.getElementById('nav-logo').addEventListener('click', () => {
+    document.getElementById('nav-logo')?.addEventListener('click', () => {
         if (state.currentRoomId) leaveRoom();
     });
-    document.getElementById('open-admin-btn').addEventListener('click', openAdminModal);
-    document.getElementById('daily-reward-btn').addEventListener('click', claimDailyReward);
-    document.getElementById('open-profile-btn').addEventListener('click', openProfileModal);
-    document.getElementById('logout-btn').addEventListener('click', () => performLogout());
-    document.getElementById('banned-logout-btn').addEventListener('click', () => performLogout(null));
+    document.getElementById('open-admin-btn')?.addEventListener('click', () => openAdminModal());
+    document.getElementById('daily-reward-btn')?.addEventListener('click', () => claimDailyReward());
+    document.getElementById('open-profile-btn')?.addEventListener('click', () => openProfileModal());
+    document.getElementById('logout-btn')?.addEventListener('click', () => performLogout());
+    document.getElementById('banned-logout-btn')?.addEventListener('click', () => performLogout(null));
 
     // Opuštění stolů
-    document.getElementById('leave-room-btn').addEventListener('click', leaveRoom);
-    document.getElementById('leave-slot-btn').addEventListener('click', leaveRoom);
+    document.getElementById('leave-room-btn')?.addEventListener('click', () => leaveRoom());
+    document.getElementById('leave-slot-btn')?.addEventListener('click', () => leaveRoom());
 
     // Admin tlačítka v běžné místnosti (bez inline onclick s lokální proměnnou)
-    document.getElementById('room-admin-reset-btn').addEventListener('click', () => {
+    document.getElementById('room-admin-reset-btn')?.addEventListener('click', () => {
         if (state.currentRoomId) openAdminResetModal(state.currentRoomId);
     });
-    document.getElementById('room-admin-clear-chat-btn').addEventListener('click', () => {
+    document.getElementById('room-admin-clear-chat-btn')?.addEventListener('click', () => {
         if (state.currentRoomId) adminClearChat(state.currentRoomId);
     });
 
     // Chaty
-    document.getElementById('chat-form').addEventListener('submit', (e) => {
+    document.getElementById('chat-form')?.addEventListener('submit', (e) => {
         e.preventDefault();
         if (state.currentRoomId) sendChatMessage(state.currentRoomId, 'chat-input');
     });
-    document.getElementById('slot-chat-form').addEventListener('submit', (e) => {
+    document.getElementById('slot-chat-form')?.addEventListener('submit', (e) => {
         e.preventDefault();
         sendChatMessage('table_automat', 'slot-chat-input');
     });
 
     // Modal vlastního profilu
-    document.getElementById('close-profile-modal').addEventListener('click', closeProfileModal);
-    document.getElementById('cancel-profile-modal').addEventListener('click', closeProfileModal);
-    document.getElementById('profile-modal').addEventListener('click', (e) => {
+    document.getElementById('close-profile-modal')?.addEventListener('click', () => closeProfileModal());
+    document.getElementById('cancel-profile-modal')?.addEventListener('click', () => closeProfileModal());
+    document.getElementById('profile-modal')?.addEventListener('click', (e) => {
         if (e.target.id === 'profile-modal') closeProfileModal();
     });
-    document.getElementById('profile-form').addEventListener('submit', async (e) => {
+    document.getElementById('profile-form')?.addEventListener('submit', async (e) => {
         e.preventDefault();
-        if (!state.currentUser) return;
-        const nickname = document.getElementById('profile-nickname-input').value.trim();
+        if (!state.currentUser || !state.userProfile || state.userProfile.banned) return;
+        const nickname = (document.getElementById('profile-nickname-input')?.value || '').trim();
         if (nickname.length < 3 || nickname.length > 20) {
             showToast('Přezdívka musí mít 3 až 20 znaků.', 'error');
             return;
         }
         const saveBtn = document.getElementById('save-profile-btn');
-        saveBtn.disabled = true;
+        if (saveBtn?.disabled) return;
+        const origText = saveBtn ? saveBtn.textContent : '';
+        if (saveBtn) {
+            saveBtn.disabled = true;
+            saveBtn.textContent = 'Ukládám...';
+        }
         try {
             await writeUserUpdate(state.currentUser.uid, {
                 nickname,
@@ -242,36 +323,40 @@ function initUIEvents() {
             console.error('Chyba uložení profilu:', err);
             showToast('Nepodařilo se uložit změny profilu.', 'error');
         } finally {
-            saveBtn.disabled = false;
+            if (saveBtn) {
+                saveBtn.disabled = false;
+                saveBtn.textContent = origText;
+            }
         }
     });
 
     // Admin Modal
-    document.getElementById('close-admin-modal').addEventListener('click', closeAdminModal);
-    document.getElementById('admin-modal').addEventListener('click', (e) => {
+    document.getElementById('close-admin-modal')?.addEventListener('click', () => closeAdminModal());
+    document.getElementById('admin-modal')?.addEventListener('click', (e) => {
         if (e.target.id === 'admin-modal') closeAdminModal();
     });
-    document.getElementById('admin-tab-users-btn').addEventListener('click', () => switchAdminTab('users'));
-    document.getElementById('admin-tab-tables-btn').addEventListener('click', () => switchAdminTab('tables'));
-    document.getElementById('admin-user-search').addEventListener('input', renderAdminUsersList);
-    document.getElementById('admin-user-filter').addEventListener('change', renderAdminUsersList);
+    document.getElementById('admin-tab-users-btn')?.addEventListener('click', () => switchAdminTab('users'));
+    document.getElementById('admin-tab-tables-btn')?.addEventListener('click', () => switchAdminTab('tables'));
+    document.getElementById('admin-user-search')?.addEventListener('input', () => renderAdminUsersList());
+    document.getElementById('admin-user-filter')?.addEventListener('change', () => renderAdminUsersList());
 
     // Admin Action Modal (potvrzení / vstupy)
-    document.getElementById('close-admin-action-modal').addEventListener('click', closeAdminActionModal);
-    document.getElementById('cancel-admin-action-btn').addEventListener('click', closeAdminActionModal);
-    document.getElementById('admin-action-modal').addEventListener('click', (e) => {
+    document.getElementById('close-admin-action-modal')?.addEventListener('click', () => closeAdminActionModal());
+    document.getElementById('cancel-admin-action-btn')?.addEventListener('click', () => closeAdminActionModal());
+    document.getElementById('admin-action-modal')?.addEventListener('click', (e) => {
         if (e.target.id === 'admin-action-modal') closeAdminActionModal();
     });
-    document.getElementById('confirm-admin-action-btn').addEventListener('click', async () => {
+    document.getElementById('confirm-admin-action-btn')?.addEventListener('click', async () => {
+        const btn = document.getElementById('confirm-admin-action-btn');
+        if (btn?.disabled) return;
         const handler = state.pendingAdminConfirmHandler;
         if (!handler) {
             closeAdminActionModal();
             return;
         }
-        const btn = document.getElementById('confirm-admin-action-btn');
-        const inputVal = document.getElementById('admin-action-input').value;
-        const checked = document.getElementById('admin-action-checkbox').checked;
-        btn.disabled = true;
+        const inputVal = document.getElementById('admin-action-input')?.value || '';
+        const checked = Boolean(document.getElementById('admin-action-checkbox')?.checked);
+        if (btn) btn.disabled = true;
         try {
             const shouldClose = await handler(inputVal, checked);
             if (shouldClose !== false) closeAdminActionModal();
@@ -279,18 +364,18 @@ function initUIEvents() {
             console.error('Chyba admin akce:', err);
             showToast('Akci se nepodařilo dokončit.', 'error');
         } finally {
-            btn.disabled = false;
+            if (btn) btn.disabled = false;
         }
     });
 
     // Zavření modálů klávesou Escape
     document.addEventListener('keydown', (e) => {
         if (e.key !== 'Escape') return;
-        if (!document.getElementById('admin-action-modal').classList.contains('hidden')) {
+        if (document.getElementById('admin-action-modal')?.classList.contains('hidden') === false) {
             closeAdminActionModal();
-        } else if (!document.getElementById('profile-modal').classList.contains('hidden')) {
+        } else if (document.getElementById('profile-modal')?.classList.contains('hidden') === false) {
             closeProfileModal();
-        } else if (!document.getElementById('admin-modal').classList.contains('hidden')) {
+        } else if (document.getElementById('admin-modal')?.classList.contains('hidden') === false) {
             closeAdminModal();
         }
     });
@@ -302,7 +387,12 @@ initUIEvents();
 onAuthStateChanged(auth, async (fbUser) => {
     if (isRegistering) return;
     if (fbUser) {
-        await handleSignedInUser(fbUser);
+        try {
+            await handleSignedInUser(fbUser);
+        } catch (err) {
+            console.error('Chyba načtení uživatele po přihlášení:', err);
+            showToast('Nepodařilo se načíst tvůj profil. Zkus obnovit stránku.', 'error');
+        }
     } else {
         showAuthScreen();
     }
