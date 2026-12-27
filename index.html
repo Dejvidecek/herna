@@ -201,6 +201,18 @@
                     class="px-3 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-1.5 transition">
                 </button>
 
+                <button type="button" id="open-challenges-btn"
+                    class="px-3 py-2 rounded-xl bg-sky-900/70 hover:bg-sky-800 border border-sky-500/40 text-sky-100 text-xs sm:text-sm font-bold flex items-center gap-1.5 transition active:scale-95"
+                    title="Denní a týdenní výzvy">
+                    <span>🎯</span><span class="hidden sm:inline">Výzvy</span>
+                </button>
+
+                <button type="button" id="open-shop-btn"
+                    class="px-3 py-2 rounded-xl bg-amber-900/50 hover:bg-amber-800/70 border border-amber-500/40 text-amber-100 text-xs sm:text-sm font-bold flex items-center gap-1.5 transition active:scale-95"
+                    title="Daily Shop">
+                    <span>🛍️</span><span class="hidden sm:inline">Shop</span>
+                </button>
+
                 <div class="px-3.5 py-2 rounded-xl bg-slate-900 border border-amber-500/40 flex items-center gap-2 gold-glow">
                     <span class="text-amber-400 text-base">🪙</span>
                     <span id="header-credits" class="font-extrabold text-amber-300 text-sm sm:text-base">0</span>
@@ -224,6 +236,9 @@
 
     <!-- HLAVNÍ OBSAH: LOBBY -->
     <main id="lobby-view" class="hidden flex-1 max-w-7xl w-full mx-auto px-4 py-6 space-y-8">
+        <!-- Příchozí / odchozí duelové výzvy -->
+        <div id="duel-incoming-list" class="hidden space-y-2"></div>
+        <div id="duel-outgoing-list" class="hidden space-y-2"></div>
 
         <!-- Banner pokud má hráč nedostatek kreditů -->
         <div id="zero-credits-banner" class="hidden bg-rose-950/60 border border-rose-700/60 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
@@ -532,8 +547,8 @@
     </main>
 
     <!-- MODAL: Úprava vlastního profilu -->
-    <div id="profile-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-        <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 shadow-2xl">
+    <div id="profile-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+        <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full p-6 shadow-2xl my-4 max-h-[92vh] overflow-y-auto">
             <div class="flex items-center justify-between mb-4">
                 <h3 class="text-xl font-extrabold text-white">Nastavení profilu</h3>
                 <button id="close-profile-modal" class="text-slate-400 hover:text-white text-xl font-bold px-2">✕</button>
@@ -549,6 +564,13 @@
                     <div id="profile-avatar-picker" class="grid grid-cols-6 gap-1.5">
                     </div>
                 </div>
+                <div id="profile-customization-folders" class="pt-1"></div>
+
+                <div class="pt-3 border-t border-slate-800 space-y-2">
+                    <h4 class="text-xs font-extrabold uppercase tracking-wider text-emerald-300">📜 Historie duelů</h4>
+                    <div id="profile-match-history" class="space-y-1.5 max-h-40 overflow-y-auto"></div>
+                </div>
+
                 <div class="pt-2 flex gap-2">
                     <button type="button" id="cancel-profile-modal" class="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-sm">Zrušit</button>
                     <button type="submit" id="save-profile-btn" class="flex-1 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm shadow-lg">Uložit změny</button>
@@ -601,6 +623,68 @@
                 <div id="admin-panel-tables" class="hidden space-y-4">
                     <div id="admin-tables-list" class="space-y-4"></div>
                 </div>
+            </div>
+        </div>
+    </div>
+
+
+    <!-- MODAL: Daily Shop -->
+    <div id="shop-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+        <div class="bg-slate-900 border border-amber-500/30 rounded-2xl max-w-2xl w-full p-5 sm:p-6 shadow-2xl my-4 max-h-[92vh] overflow-y-auto">
+            <div class="flex items-center justify-between gap-2 mb-1">
+                <h3 class="text-xl font-extrabold text-white flex items-center gap-2">🛍️ Daily Shop</h3>
+                <button type="button" id="close-shop-modal" class="text-slate-400 hover:text-white text-xl font-bold px-2">✕</button>
+            </div>
+            <p class="text-xs text-slate-400 mb-4">
+                Nabídka se mění každý den o půlnoci.
+                Obnovení za <span id="shop-countdown" class="font-bold text-amber-300 tabular-nums">--:--:--</span>
+            </p>
+            <div id="shop-items" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
+        </div>
+    </div>
+
+    <!-- MODAL: Challenges -->
+    <div id="challenges-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+        <div class="bg-slate-900 border border-sky-500/30 rounded-2xl max-w-lg w-full p-5 sm:p-6 shadow-2xl my-4 max-h-[92vh] overflow-y-auto">
+            <div class="flex items-center justify-between gap-2 mb-4">
+                <h3 class="text-xl font-extrabold text-white flex items-center gap-2">🎯 Výzvy</h3>
+                <button type="button" id="close-challenges-modal" class="text-slate-400 hover:text-white text-xl font-bold px-2">✕</button>
+            </div>
+            <div id="challenges-list" class="space-y-3"></div>
+        </div>
+    </div>
+
+    <!-- MODAL: Duel challenge -->
+    <div id="duel-challenge-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-slate-900 border border-rose-500/30 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div class="flex items-center justify-between gap-2">
+                <h3 class="text-lg font-extrabold text-white">⚔️ Výzva na duel</h3>
+                <button type="button" id="close-duel-challenge-modal" class="text-slate-400 hover:text-white text-xl font-bold px-2">✕</button>
+            </div>
+            <p class="text-sm text-slate-300">
+                Vyzýváš hráče <strong id="duel-target-name" class="text-white">Hráč</strong> na soukromý 1v1 stůl.
+            </p>
+            <input type="hidden" id="duel-target-uid" value="">
+            <div>
+                <label class="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-1.5">Hra</label>
+                <select id="duel-game-type" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-sm focus:outline-none focus:border-rose-400">
+                    <option value="kostky">🎲 Farkle</option>
+                    <option value="machacek">🃏 Macháček</option>
+                </select>
+            </div>
+            <div>
+                <label class="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-1.5">Sázka (kredity)</label>
+                <select id="duel-bet" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-sm focus:outline-none focus:border-rose-400">
+                    <option value="2">2</option>
+                    <option value="5">5</option>
+                    <option value="10">10</option>
+                    <option value="20">20</option>
+                </select>
+            </div>
+            <p class="text-[11px] text-slate-500">Automat v duelu není podporován. Po dohrání se výsledek uloží do historie a oba se vrátíte do lobby.</p>
+            <div class="flex gap-2 pt-1">
+                <button type="button" id="cancel-duel-challenge-btn" class="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-sm">Zrušit</button>
+                <button type="button" id="confirm-duel-challenge-btn" class="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-rose-600 to-orange-500 hover:brightness-110 text-white font-bold text-sm shadow-lg">Odeslat výzvu</button>
             </div>
         </div>
     </div>
