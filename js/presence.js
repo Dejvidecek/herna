@@ -66,6 +66,22 @@ function clearHiddenLeaveTimer() {
     }
 }
 
+export function startPresenceHeartbeat(roomId) {
+    initPresenceListeners();
+    if (!roomId || !state.currentUser?.uid) return;
+    if (activePresenceRoomId === roomId) return;
+
+    stopPresenceHeartbeat();
+    activePresenceRoomId = roomId;
+    if (document.visibilityState === 'hidden') return;
+
+    lastPingAt = 0;
+    pingPresenceHeartbeat(roomId);
+    heartbeatTimer = setInterval(() => {
+        if (activePresenceRoomId) pingPresenceHeartbeat(activePresenceRoomId);
+    }, HEARTBEAT_INTERVAL_MS);
+}
+
 export function stopPresenceHeartbeat() {
     if (heartbeatTimer) {
         clearInterval(heartbeatTimer);
