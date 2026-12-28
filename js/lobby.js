@@ -1,6 +1,7 @@
 import { db, runTransaction, roomDoc, userDoc } from './firebase.js';
 import { state, FIXED_TABLES_CONFIG, createDefaultTableData } from './state.js';
 import { escapeHtml, getTodayStr, updateDailyRewardButton, showToast, renderPlayerNameplate } from './utils.js';
+import { getNameplateStyles, resolveUserCustomization } from './catalog.js';
 import { renderSlotRoomUI } from './games/automat.js';
 import { applyChallengeEventToUserData } from './challenges.js';
 import { sweepStaleSeatsInAllRooms } from './presence.js';
@@ -45,6 +46,8 @@ export function updateHeaderUI() {
         renderSlotRoomUI();
     }
 }
+
+window.updateHeaderUI = updateHeaderUI;
 
 export function startMidnightCountdown() {
     if (state.countdownInterval) clearInterval(state.countdownInterval);

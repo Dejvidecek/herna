@@ -17,6 +17,7 @@ import {
     serializeSlotGrid
 } from './state.js';
 import { escapeHtml, escapeJsAttr, showToast } from './utils.js';
+import { getNameplateStyles, resolveUserCustomization } from './catalog.js';
 import { ensureFixedTablesExist } from './lobby.js';
 import {
     renderKostkyTable,
