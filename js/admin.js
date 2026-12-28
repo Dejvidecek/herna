@@ -24,13 +24,10 @@ import {
     SHOP_ITEM_MAP,
     SHOP_CATEGORIES,
     RARITY_META,
-    CHALLENGES_DAILY,
-    CHALLENGES_WEEKLY,
     DEFAULT_CUSTOMIZATION,
     sortCosmetics
 } from './catalog.js';
 import {
-    CHALLENGE_METRICS,
     CHALLENGE_METRIC_MAP,
     getChallengeConfigSnapshot,
     getMergedChallengeCatalog,
@@ -1188,9 +1185,7 @@ function bindAdminChallengesEvents(container) {
         const period = btn.dataset.period === 'weekly' ? 'weekly' : 'daily';
         const chId = btn.dataset.chId || '';
 
-        if (action === 'new-challenge') {
-            openAdminChallengeEditorModal(null);
-        } else if (action === 'edit-challenge') {
+        if (action === 'edit-challenge') {
             openAdminChallengeEditorModal(chId);
         } else if (action === 'reset-defaults') {
             openAdminActionModal({
@@ -1316,7 +1311,7 @@ function renderActiveChallengeSection(period, activeList, fullCatalog) {
                         <div class="flex items-center gap-1.5 shrink-0">
                             <button type="button" data-ch-action="edit-challenge" data-ch-id="${safeId}"
                                 class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition">
-                                ✏️ Upravit
+                                ✏️ Přejmenovat / odměna
                             </button>
                             <button type="button" data-ch-action="remove-active" data-period="${period}" data-ch-id="${safeId}"
                                 class="px-2.5 py-1.5 rounded-lg bg-rose-950/80 hover:bg-rose-900 border border-rose-700/50 text-rose-200 text-xs font-semibold transition">
@@ -1393,7 +1388,7 @@ export function renderAdminChallengesTab() {
                     <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-800/80">
                         ${!inDaily ? `<button type="button" data-ch-action="add-active" data-period="daily" data-ch-id="${safeId}" class="px-2 py-1 rounded-lg bg-amber-900/60 hover:bg-amber-800 border border-amber-500/40 text-amber-100 text-[11px] font-bold transition">+ Denní</button>` : ''}
                         ${!inWeekly ? `<button type="button" data-ch-action="add-active" data-period="weekly" data-ch-id="${safeId}" class="px-2 py-1 rounded-lg bg-sky-900/60 hover:bg-sky-800 border border-sky-500/40 text-sky-100 text-[11px] font-bold transition">+ Týdenní</button>` : ''}
-                        <button type="button" data-ch-action="edit-challenge" data-ch-id="${safeId}" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold transition">✏️ Upravit</button>
+                        <button type="button" data-ch-action="edit-challenge" data-ch-id="${safeId}" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold transition">✏️ Přejmenovat / odměna</button>
                         <button type="button" data-ch-action="delete-catalog" data-ch-id="${safeId}" class="px-2 py-1 rounded-lg bg-rose-950/70 hover:bg-rose-900 border border-rose-700/50 text-rose-200 text-[11px] font-semibold transition ml-auto">🗑️</button>
                     </div>
                 </div>
@@ -1411,10 +1406,6 @@ export function renderAdminChallengesTab() {
                     class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold transition">
                     ↺ Obnovit výchozí
                 </button>
-                <button type="button" data-ch-action="new-challenge"
-                    class="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-extrabold transition shadow-lg">
-                    + Nová vlastní výzva
-                </button>
             </div>
         </div>
 
@@ -1430,56 +1421,37 @@ export function renderAdminChallengesTab() {
     `;
 }
 
-export function openAdminChallengeEditorModal(challengeId = null) {
-    if (!state.isAdmin) return;
+export function openAdminChallengeEditorModal(challengeId) {
+    if (!state.isAdmin || !challengeId) return;
     const modal = document.getElementById('admin-challenge-editor-modal');
     if (!modal) return;
 
-    const metricSelect = document.getElementById('admin-ch-metric');
-    if (metricSelect) {
-        metricSelect.innerHTML = CHALLENGE_METRICS
-            .map(m => `<option value="${escapeHtml(m.key)}">${escapeHtml(m.label)}</option>`)
-            .join('');
+    const existing = getMergedChallengeCatalog().find(c => c.id === challengeId);
+    if (!existing) {
+        showToast('Výzva nebyla nalezena.', 'error');
+        return;
     }
 
-    const existing = challengeId ? getMergedChallengeCatalog().find(c => c.id === challengeId) : null;
     const titleEl = document.getElementById('admin-challenge-editor-title');
+    const metaEl = document.getElementById('admin-ch-meta-info');
     const idEl = document.getElementById('admin-ch-id');
-    const iconEl = document.getElementById('admin-ch-icon');
     const nameEl = document.getElementById('admin-ch-title');
     const descEl = document.getElementById('admin-ch-desc');
-    const targetEl = document.getElementById('admin-ch-target');
     const rewardEl = document.getElementById('admin-ch-reward');
-    const dailyCb = document.getElementById('admin-ch-assign-daily');
-    const weeklyCb = document.getElementById('admin-ch-assign-weekly');
-    const assignWrap = document.getElementById('admin-ch-assign-wrap');
 
-    const cfg = getChallengeConfigSnapshot();
-    if (existing) {
-        if (titleEl) titleEl.textContent = `✏️ Upravit výzvu: ${existing.title}`;
-        if (idEl) idEl.value = existing.id;
-        if (iconEl) iconEl.value = existing.icon || '🎯';
-        if (nameEl) nameEl.value = existing.title || '';
-        if (descEl) descEl.value = existing.desc || '';
-        if (metricSelect) metricSelect.value = existing.metric || 'play_game';
-        if (targetEl) targetEl.value = String(existing.target || 1);
-        if (rewardEl) rewardEl.value = String(existing.reward || 0);
-        if (dailyCb) dailyCb.checked = cfg.dailyIds.includes(existing.id);
-        if (weeklyCb) weeklyCb.checked = cfg.weeklyIds.includes(existing.id);
-        assignWrap?.classList.remove('hidden');
-    } else {
-        if (titleEl) titleEl.textContent = '🎯 Nová vlastní výzva';
-        if (idEl) idEl.value = '';
-        if (iconEl) iconEl.value = '🎯';
-        if (nameEl) nameEl.value = '';
-        if (descEl) descEl.value = '';
-        if (metricSelect) metricSelect.value = 'play_game';
-        if (targetEl) targetEl.value = '3';
-        if (rewardEl) rewardEl.value = '25';
-        if (dailyCb) dailyCb.checked = true;
-        if (weeklyCb) weeklyCb.checked = false;
-        assignWrap?.classList.remove('hidden');
+    const metricLabel = CHALLENGE_METRIC_MAP[existing.metric] || existing.metric;
+    if (titleEl) titleEl.textContent = `✏️ ${existing.icon || '🎯'} ${existing.title}`;
+    if (metaEl) {
+        metaEl.innerHTML = `
+            <span class="text-base leading-none">${escapeHtml(existing.icon || '🎯')}</span>
+            <span class="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-200 font-bold">Cíl: ${escapeHtml(String(existing.target || 1))}</span>
+            <span class="text-slate-400">Typ: <span class="text-slate-200">${escapeHtml(metricLabel)}</span></span>
+        `;
     }
+    if (idEl) idEl.value = existing.id;
+    if (nameEl) nameEl.value = existing.title || '';
+    if (descEl) descEl.value = existing.desc || '';
+    if (rewardEl) rewardEl.value = String(existing.reward ?? 0);
 
     modal.classList.remove('hidden');
 }
@@ -1490,48 +1462,46 @@ export function closeAdminChallengeEditorModal() {
 
 export async function handleAdminChallengeEditorSubmit() {
     if (!state.isAdmin) return;
-    const rawId = (document.getElementById('admin-ch-id')?.value || '').trim();
-    const icon = (document.getElementById('admin-ch-icon')?.value || '🎯').trim().slice(0, 8) || '🎯';
+    const id = (document.getElementById('admin-ch-id')?.value || '').trim();
     const title = (document.getElementById('admin-ch-title')?.value || '').trim().slice(0, 60);
     const desc = (document.getElementById('admin-ch-desc')?.value || '').trim().slice(0, 180);
-    const metric = document.getElementById('admin-ch-metric')?.value || 'play_game';
-    const target = Math.max(1, Math.floor(Number(document.getElementById('admin-ch-target')?.value) || 1));
     const reward = Math.max(0, Math.floor(Number(document.getElementById('admin-ch-reward')?.value) || 0));
-    const assignDaily = Boolean(document.getElementById('admin-ch-assign-daily')?.checked);
-    const assignWeekly = Boolean(document.getElementById('admin-ch-assign-weekly')?.checked);
 
+    if (!id) {
+        showToast('Nelze upravit neznámou výzvu.', 'error');
+        return;
+    }
     if (!title) {
         showToast('Zadej název výzvy.', 'error');
         return;
     }
 
-    const id = rawId || `custom_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const existingDef = getMergedChallengeCatalog().find(c => c.id === id);
+    if (!existingDef) {
+        showToast('Výzva v katalogu neexistuje.', 'error');
+        return;
+    }
+
     const saveBtn = document.getElementById('save-admin-challenge-editor-btn');
     if (saveBtn) saveBtn.disabled = true;
 
     try {
         const cfg = buildMutableChallengeConfig();
-        const existingDef = cfg.catalog[id] || [...CHALLENGES_DAILY, ...CHALLENGES_WEEKLY].find(c => c.id === id);
         cfg.catalog[id] = {
-            id,
-            period: assignDaily ? 'daily' : (assignWeekly ? 'weekly' : (existingDef?.period || 'daily')),
-            icon,
+            id: existingDef.id,
+            period: existingDef.period || 'daily',
+            icon: existingDef.icon || '🎯',
             title,
             desc,
-            metric,
-            target,
+            metric: existingDef.metric,
+            target: existingDef.target,
             reward
         };
         cfg.deletedCatalogIds = cfg.deletedCatalogIds.filter(x => x !== id);
 
-        if (assignDaily && !cfg.dailyIds.includes(id)) cfg.dailyIds.push(id);
-        if (!assignDaily && cfg.dailyIds.includes(id)) cfg.dailyIds = cfg.dailyIds.filter(x => x !== id);
-        if (assignWeekly && !cfg.weeklyIds.includes(id)) cfg.weeklyIds.push(id);
-        if (!assignWeekly && cfg.weeklyIds.includes(id)) cfg.weeklyIds = cfg.weeklyIds.filter(x => x !== id);
-
         await persistChallengeConfig(cfg);
         closeAdminChallengeEditorModal();
-        showToast(rawId ? `Výzva „${title}" byla upravena.` : `Vytvořena nová výzva „${title}".`, 'success');
+        showToast(`Výzva „${title}" byla upravena.`, 'success');
     } catch (err) {
         console.error('Chyba uložení výzvy:', err);
         showToast('Nepodařilo se uložit výzvu.', 'error');

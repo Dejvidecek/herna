@@ -666,26 +666,20 @@
         </div>
     </div>
 
-    <!-- MODAL: Admin editor výzvy -->
+    <!-- MODAL: Admin editor výzvy (pouze název, popis, odměna) -->
     <div id="admin-challenge-editor-modal" class="hidden fixed inset-0 z-[60] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
         <div class="bg-slate-900 border border-sky-500/40 rounded-2xl max-w-lg w-full p-6 shadow-2xl my-4 space-y-4">
             <div class="flex items-center justify-between gap-2">
-                <h4 id="admin-challenge-editor-title" class="text-lg font-extrabold text-white">🎯 Nová výzva</h4>
+                <h4 id="admin-challenge-editor-title" class="text-lg font-extrabold text-white">✏️ Upravit výzvu</h4>
                 <button type="button" id="close-admin-challenge-editor-modal" class="text-slate-400 hover:text-white text-lg font-bold px-2">✕</button>
             </div>
+            <div id="admin-ch-meta-info" class="bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-slate-400 flex flex-wrap items-center gap-2"></div>
             <form id="admin-challenge-editor-form" class="space-y-3.5">
                 <input type="hidden" id="admin-ch-id" value="">
-                <div class="grid grid-cols-4 gap-2.5">
-                    <div class="col-span-1">
-                        <label for="admin-ch-icon" class="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">Ikona</label>
-                        <input type="text" id="admin-ch-icon" maxlength="8" value="🎯"
-                            class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-center text-lg focus:outline-none focus:border-sky-400">
-                    </div>
-                    <div class="col-span-3">
-                        <label for="admin-ch-title" class="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">Název</label>
-                        <input type="text" id="admin-ch-title" required maxlength="60" placeholder="Např. Mistr kostek"
-                            class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-sm focus:outline-none focus:border-sky-400">
-                    </div>
+                <div>
+                    <label for="admin-ch-title" class="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">Název</label>
+                    <input type="text" id="admin-ch-title" required maxlength="60" placeholder="Např. Mistr kostek"
+                        class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-sm focus:outline-none focus:border-sky-400">
                 </div>
                 <div>
                     <label for="admin-ch-desc" class="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">Popis</label>
@@ -693,38 +687,13 @@
                         class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-sm focus:outline-none focus:border-sky-400"></textarea>
                 </div>
                 <div>
-                    <label for="admin-ch-metric" class="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">Typ události (počítadlo)</label>
-                    <select id="admin-ch-metric"
-                        class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-sm focus:outline-none focus:border-sky-400"></select>
-                </div>
-                <div class="grid grid-cols-2 gap-3">
-                    <div>
-                        <label for="admin-ch-target" class="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">Cíl (počet)</label>
-                        <input type="number" id="admin-ch-target" min="1" max="9999" required value="1"
-                            class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-sm font-bold focus:outline-none focus:border-sky-400">
-                    </div>
-                    <div>
-                        <label for="admin-ch-reward" class="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">Odměna (🪙)</label>
-                        <input type="number" id="admin-ch-reward" min="0" max="99999" required value="20"
-                            class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-amber-300 text-sm font-bold focus:outline-none focus:border-amber-400">
-                    </div>
-                </div>
-                <div id="admin-ch-assign-wrap" class="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2">
-                    <p class="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Přiřadit do aktivních výzev</p>
-                    <div class="flex flex-wrap gap-4 text-xs text-slate-200 font-semibold">
-                        <label class="flex items-center gap-2 cursor-pointer">
-                            <input type="checkbox" id="admin-ch-assign-daily" class="w-4 h-4 accent-amber-500">
-                            <span>📅 Dnešní denní</span>
-                        </label>
-                        <label class="flex items-center gap-2 cursor-pointer">
-                            <input type="checkbox" id="admin-ch-assign-weekly" class="w-4 h-4 accent-sky-500">
-                            <span>📆 Týdenní</span>
-                        </label>
-                    </div>
+                    <label for="admin-ch-reward" class="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">Odměna (🪙)</label>
+                    <input type="number" id="admin-ch-reward" min="0" max="99999" required value="20"
+                        class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-amber-300 text-sm font-bold focus:outline-none focus:border-amber-400">
                 </div>
                 <div class="flex gap-2 pt-2">
                     <button type="button" id="cancel-admin-challenge-editor-btn" class="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-sm transition">Zrušit</button>
-                    <button type="submit" id="save-admin-challenge-editor-btn" class="flex-1 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-sm transition shadow-lg">Uložit výzvu</button>
+                    <button type="submit" id="save-admin-challenge-editor-btn" class="flex-1 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-sm transition shadow-lg">Uložit změny</button>
                 </div>
             </form>
         </div>

@@ -116,6 +116,18 @@ export const SHOP_ITEMS = [
     { id: 'avatar_fire', category: 'avatar', rarity: 'epic', price: 100, name: 'Oheň', desc: 'Plamenný.', emoji: '🔥' },
     { id: 'avatar_diamond', category: 'avatar', rarity: 'legendary', price: 180, name: 'Diamant', desc: 'Drahocenný.', emoji: '💎' },
     { id: 'avatar_rocket', category: 'avatar', rarity: 'rare', price: 55, name: 'Raketa', desc: 'Rychlá raketa.', emoji: '🚀' },
+    { id: 'avatar_cat', category: 'avatar', rarity: 'common', price: 20, name: 'Kočka', desc: 'Hbitá kočka.', emoji: '🐱' },
+    { id: 'avatar_wolf', category: 'avatar', rarity: 'common', price: 25, name: 'Vlk', desc: 'Samotářský vlk.', emoji: '🐺' },
+    { id: 'avatar_owl', category: 'avatar', rarity: 'common', price: 25, name: 'Sova', desc: 'Moudrá sova.', emoji: '🦉' },
+    { id: 'avatar_tiger', category: 'avatar', rarity: 'rare', price: 55, name: 'Tygr', desc: 'Divoký tygr.', emoji: '🐯' },
+    { id: 'avatar_alien', category: 'avatar', rarity: 'rare', price: 60, name: 'Mimozemšťan', desc: 'Návštěvník z vesmíru.', emoji: '👽' },
+    { id: 'avatar_pirate', category: 'avatar', rarity: 'rare', price: 65, name: 'Pirát', desc: 'Lovec pokladů.', emoji: '🏴‍☠️' },
+    { id: 'avatar_skull', category: 'avatar', rarity: 'rare', price: 65, name: 'Lebka', desc: 'Temná lebka.', emoji: '💀' },
+    { id: 'avatar_devil', category: 'avatar', rarity: 'epic', price: 95, name: 'Ďábel', desc: 'Nezbedný ďábel.', emoji: '😈' },
+    { id: 'avatar_lightning', category: 'avatar', rarity: 'epic', price: 100, name: 'Blesk', desc: 'Elektrický výboj.', emoji: '⚡' },
+    { id: 'avatar_dragon', category: 'avatar', rarity: 'epic', price: 110, name: 'Drak', desc: 'Legendární drak.', emoji: '🐉' },
+    { id: 'avatar_unicorn', category: 'avatar', rarity: 'legendary', price: 190, name: 'Jednorožec', desc: 'Mýtický jednorožec.', emoji: '🦄' },
+    { id: 'avatar_phoenix', category: 'avatar', rarity: 'legendary', price: 210, name: 'Fénix', desc: 'Ohnivý pták.', emoji: '🦅' },
 
     // --- Pozadí jmenovky ---
     { id: 'bg_default', category: 'nameplateBg', rarity: 'common', price: 0, name: 'Klasické', desc: 'Výchozí tmavé pozadí.', bgStyle: 'background:linear-gradient(135deg,#1e293b,#0f172a);border-color:rgba(100,116,139,.5);' },
@@ -126,6 +138,12 @@ export const SHOP_ITEMS = [
     { id: 'bg_neon', category: 'nameplateBg', rarity: 'legendary', price: 250, name: 'Neon', desc: 'Růžovo-fialový neon.', bgStyle: 'background:linear-gradient(135deg,#4a044e,#1e1b4b);border-color:rgba(232,121,249,.6);box-shadow:0 0 12px rgba(232,121,249,.25);' },
     { id: 'bg_midnight', category: 'nameplateBg', rarity: 'epic', price: 140, name: 'Půlnoc', desc: 'Tmavě fialová noc.', bgStyle: 'background:linear-gradient(135deg,#312e81,#0f0a2e);border-color:rgba(129,140,248,.5);' },
     { id: 'bg_forest', category: 'nameplateBg', rarity: 'common', price: 35, name: 'Les', desc: 'Temný les.', bgStyle: 'background:linear-gradient(135deg,#14532d,#052e16);border-color:rgba(74,222,128,.4);' },
+    { id: 'bg_steel', category: 'nameplateBg', rarity: 'common', price: 35, name: 'Ocel', desc: 'Chladná modrošedá ocel.', bgStyle: 'background:linear-gradient(135deg,#334155,#1e293b);border-color:rgba(148,163,184,.5);' },
+    { id: 'bg_ocean', category: 'nameplateBg', rarity: 'rare', price: 75, name: 'Oceán', desc: 'Hluboké mořské vlny.', bgStyle: 'background:linear-gradient(135deg,#0e7490,#082f49);border-color:rgba(34,211,238,.5);' },
+    { id: 'bg_amethyst', category: 'nameplateBg', rarity: 'rare', price: 85, name: 'Ametyst', desc: 'Křišťálová fialová.', bgStyle: 'background:linear-gradient(135deg,#581c87,#2e1065);border-color:rgba(192,132,252,.5);' },
+    { id: 'bg_sunset', category: 'nameplateBg', rarity: 'epic', price: 145, name: 'Západ slunce', desc: 'Oranžovo-růžový soumrak.', bgStyle: 'background:linear-gradient(135deg,#9a3412,#831843);border-color:rgba(251,146,60,.55);' },
+    { id: 'bg_lava', category: 'nameplateBg', rarity: 'epic', price: 155, name: 'Láva', desc: 'Rozžhavená magma.', bgStyle: 'background:linear-gradient(135deg,#991b1b,#431407);border-color:rgba(249,115,22,.6);box-shadow:0 0 10px rgba(249,115,22,.22);' },
+    { id: 'bg_galaxy', category: 'nameplateBg', rarity: 'legendary', price: 260, name: 'Galaxie', desc: 'Hluboký vesmír plný hvězd.', bgStyle: 'background:linear-gradient(135deg,#0f172a,#3b0764,#0c4a6e);border-color:rgba(56,189,248,.65);box-shadow:0 0 14px rgba(168,85,247,.3);' },
 
     // --- Barva jména ---
     { id: 'color_default', category: 'nameColor', rarity: 'common', price: 0, name: 'Bílá', desc: 'Výchozí barva.', textStyle: 'color:#f8fafc;' },
@@ -136,6 +154,12 @@ export const SHOP_ITEMS = [
     { id: 'color_violet', category: 'nameColor', rarity: 'epic', price: 100, name: 'Fialová', desc: 'Hluboká fialová.', textStyle: 'color:#c084fc;' },
     { id: 'color_gold', category: 'nameColor', rarity: 'legendary', price: 180, name: 'Zlatá', desc: 'Metalické zlato.', textStyle: 'color:#fde68a;text-shadow:0 0 8px rgba(251,191,36,.5);' },
     { id: 'color_rainbow', category: 'nameColor', rarity: 'legendary', price: 220, name: 'Duhová', desc: 'Animovaný gradient.', textStyle: 'background:linear-gradient(90deg,#f43f5e,#fbbf24,#22d3ee,#a855f7);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;' },
+    { id: 'color_coral', category: 'nameColor', rarity: 'common', price: 30, name: 'Korálová', desc: 'Jemná korálová.', textStyle: 'color:#fca5a5;' },
+    { id: 'color_sky', category: 'nameColor', rarity: 'common', price: 30, name: 'Nebeská', desc: 'Jasná obloha.', textStyle: 'color:#7dd3fc;' },
+    { id: 'color_mint', category: 'nameColor', rarity: 'rare', price: 60, name: 'Máta', desc: 'Svěží zelenkavá.', textStyle: 'color:#6ee7b7;' },
+    { id: 'color_orange', category: 'nameColor', rarity: 'rare', price: 65, name: 'Ohnivá', desc: 'Sytá oranžová.', textStyle: 'color:#fb923c;' },
+    { id: 'color_magenta', category: 'nameColor', rarity: 'epic', price: 105, name: 'Purpurová', desc: 'Zářivý neonový odstín.', textStyle: 'color:#f472b6;text-shadow:0 0 8px rgba(244,114,182,.4);' },
+    { id: 'color_aurora', category: 'nameColor', rarity: 'legendary', price: 230, name: 'Polární záře', desc: 'Smaragdově-modrý gradient.', textStyle: 'background:linear-gradient(90deg,#34d399,#22d3ee,#818cf8);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;' },
 
     // --- Skiny kostek ---
     { id: 'dice_classic', category: 'diceSkin', rarity: 'common', price: 0, name: 'Klasické', desc: 'Bílé kostky s černými tečkami.' },
@@ -146,12 +170,22 @@ export const SHOP_ITEMS = [
     { id: 'dice_obsidian', category: 'diceSkin', rarity: 'epic', price: 150, name: 'Obsidián', desc: 'Černé s bílými tečkami.' },
     { id: 'dice_emerald', category: 'diceSkin', rarity: 'rare', price: 90, name: 'Smaragdové', desc: 'Zelený kámen.' },
     { id: 'dice_ice', category: 'diceSkin', rarity: 'rare', price: 90, name: 'Ledové', desc: 'Světle modrý led.' },
+    { id: 'dice_green', category: 'diceSkin', rarity: 'common', price: 50, name: 'Zelené', desc: 'Klasický zelený plast.' },
+    { id: 'dice_orange', category: 'diceSkin', rarity: 'common', price: 55, name: 'Oranžové', desc: 'Veselé oranžové kostky.' },
+    { id: 'dice_purple', category: 'diceSkin', rarity: 'rare', price: 85, name: 'Fialové', desc: 'Královská fialová.' },
+    { id: 'dice_copper', category: 'diceSkin', rarity: 'rare', price: 95, name: 'Měděné', desc: 'Teplý měděný kov.' },
+    { id: 'dice_ruby', category: 'diceSkin', rarity: 'epic', price: 155, name: 'Rubínové', desc: 'Tmavě červený drahokam.' },
+    { id: 'dice_galaxy', category: 'diceSkin', rarity: 'legendary', price: 290, name: 'Galaktické', desc: 'Vesmírné s tyrkysovými tečkami.' },
 
     // --- Karty ---
     { id: 'card_classic', category: 'cardSkin', rarity: 'common', price: 0, name: 'Klasické', desc: 'Standardní rub.', previewStyle: 'background:linear-gradient(145deg,#1e3a8a,#1e40af);border-color:#3b82f6;' },
     { id: 'card_red', category: 'cardSkin', rarity: 'common', price: 45, name: 'Červený rub', desc: 'Červený vzor.', previewStyle: 'background:linear-gradient(145deg,#7f1d1d,#991b1b);border-color:#ef4444;' },
     { id: 'card_gold', category: 'cardSkin', rarity: 'epic', price: 140, name: 'Zlatý rub', desc: 'Zlatý motiv.', previewStyle: 'background:linear-gradient(145deg,#78350f,#a16207);border-color:#fbbf24;' },
     { id: 'card_neon', category: 'cardSkin', rarity: 'legendary', price: 240, name: 'Neonový rub', desc: 'Fialový neon.', previewStyle: 'background:linear-gradient(145deg,#4a044e,#7e22ce);border-color:#e879f9;box-shadow:0 0 10px rgba(232,121,249,.35);' },
+    { id: 'card_emerald', category: 'cardSkin', rarity: 'common', price: 45, name: 'Smaragdový rub', desc: 'Zelený klubový vzor.', previewStyle: 'background:linear-gradient(145deg,#064e3b,#047857);border-color:#34d399;' },
+    { id: 'card_ice', category: 'cardSkin', rarity: 'rare', price: 85, name: 'Ledový rub', desc: 'Chladný modrý lesk.', previewStyle: 'background:linear-gradient(145deg,#0e7490,#0369a1);border-color:#22d3ee;' },
+    { id: 'card_obsidian', category: 'cardSkin', rarity: 'epic', price: 145, name: 'Obsidiánový rub', desc: 'Tmavý luxusní motiv.', previewStyle: 'background:linear-gradient(145deg,#0f172a,#334155);border-color:#94a3b8;box-shadow:0 0 10px rgba(148,163,184,.25);' },
+    { id: 'card_galaxy', category: 'cardSkin', rarity: 'legendary', price: 250, name: 'Galaktický rub', desc: 'Hvězdná mlhovina.', previewStyle: 'background:linear-gradient(145deg,#1e1b4b,#581c87,#0c4a6e);border-color:#38bdf8;box-shadow:0 0 12px rgba(56,189,248,.35);' },
 
     // --- Rámeček automatu ---
     {
@@ -193,6 +227,46 @@ export const SHOP_ITEMS = [
         desc: 'Modré podsvícení celého automatu.',
         frameStyle: 'border-color:#22d3ee;box-shadow:0 0 22px rgba(34,211,238,.45),inset 0 0 20px rgba(0,0,0,.4);',
         cabinetStyle: 'background:radial-gradient(circle at 50% 0%, #0e4f66 0%, #081e2b 55%, #090d16 100%);border:4px solid #22d3ee;box-shadow:0 0 48px rgba(34,211,238,.48),0 0 18px rgba(103,232,249,.28),inset 0 0 45px rgba(0,0,0,.8);'
+    },
+    {
+        id: 'frame_emerald',
+        category: 'frameSkin',
+        rarity: 'common',
+        price: 55,
+        name: 'Smaragdový',
+        desc: 'Zelené kasinové podsvícení.',
+        frameStyle: 'border-color:#34d399;box-shadow:0 0 18px rgba(52,211,153,.4),inset 0 0 20px rgba(0,0,0,.45);',
+        cabinetStyle: 'background:radial-gradient(circle at 50% 0%, #065f46 0%, #05261e 55%, #090d16 100%);border:4px solid #34d399;box-shadow:0 0 44px rgba(52,211,153,.4),0 0 16px rgba(110,231,183,.22),inset 0 0 45px rgba(0,0,0,.8);'
+    },
+    {
+        id: 'frame_ruby',
+        category: 'frameSkin',
+        rarity: 'rare',
+        price: 90,
+        name: 'Rubínový',
+        desc: 'Ohnivě červené podsvícení automatu.',
+        frameStyle: 'border-color:#f87171;box-shadow:0 0 22px rgba(248,113,113,.45),inset 0 0 20px rgba(0,0,0,.4);',
+        cabinetStyle: 'background:radial-gradient(circle at 50% 0%, #7f1d1d 0%, #2b0909 55%, #090d16 100%);border:4px solid #f87171;box-shadow:0 0 48px rgba(248,113,113,.48),0 0 18px rgba(252,165,165,.24),inset 0 0 45px rgba(0,0,0,.8);'
+    },
+    {
+        id: 'frame_violet',
+        category: 'frameSkin',
+        rarity: 'epic',
+        price: 135,
+        name: 'Fialový',
+        desc: 'Ametystové světlo kolem válců.',
+        frameStyle: 'border-color:#a78bfa;box-shadow:0 0 24px rgba(167,139,250,.48),inset 0 0 20px rgba(0,0,0,.4);',
+        cabinetStyle: 'background:radial-gradient(circle at 50% 0%, #4c1d95 0%, #170d33 55%, #090d16 100%);border:4px solid #a78bfa;box-shadow:0 0 48px rgba(167,139,250,.5),0 0 18px rgba(196,181,253,.28),inset 0 0 45px rgba(0,0,0,.8);'
+    },
+    {
+        id: 'frame_rainbow',
+        category: 'frameSkin',
+        rarity: 'legendary',
+        price: 260,
+        name: 'Duhový',
+        desc: 'Zářivý vícebarevný VIP kabinet.',
+        frameStyle: 'border-color:#fbbf24;box-shadow:0 0 24px rgba(34,211,238,.45),0 0 36px rgba(232,121,249,.35),inset 0 0 20px rgba(0,0,0,.4);',
+        cabinetStyle: 'background:radial-gradient(circle at 50% 0%, #312e81 0%, #4a044e 38%, #0c4a6e 72%, #090d16 100%);border:4px solid #38bdf8;box-shadow:0 0 54px rgba(56,189,248,.5),0 0 26px rgba(232,121,249,.42),inset 0 0 45px rgba(0,0,0,.78);'
     }
 ];
 
@@ -323,7 +397,13 @@ export function renderStyledDiceSVG(value, skinId = 'dice_classic', selected = f
         dice_neon: { face: '#f0abfc', pip: '#4a044e', edge: '#e879f9' },
         dice_obsidian: { face: '#1e293b', pip: '#e2e8f0', edge: '#0f172a' },
         dice_emerald: { face: '#10b981', pip: '#022c22', edge: '#047857' },
-        dice_ice: { face: '#a5f3fc', pip: '#0e7490', edge: '#22d3ee' }
+        dice_ice: { face: '#a5f3fc', pip: '#0e7490', edge: '#22d3ee' },
+        dice_green: { face: '#22c55e', pip: '#f0fdf4', edge: '#15803d' },
+        dice_orange: { face: '#f97316', pip: '#fff7ed', edge: '#c2410c' },
+        dice_purple: { face: '#9333ea', pip: '#faf5ff', edge: '#6b21a8' },
+        dice_copper: { face: '#d97706', pip: '#451a03', edge: '#92400e' },
+        dice_ruby: { face: '#be123c', pip: '#ffe4e6', edge: '#881337' },
+        dice_galaxy: { face: '#1e1b4b', pip: '#38bdf8', edge: '#a855f7' }
     };
     const p = palettes[skin] || palettes.dice_classic;
 
@@ -501,5 +581,188 @@ export const CHALLENGES_WEEKLY = [
     }
 ];
 
-export const ALL_CHALLENGES = [...CHALLENGES_DAILY, ...CHALLENGES_WEEKLY];
+export const CHALLENGES_EXTRA = [
+    {
+        id: 'extra_play_1',
+        period: 'daily',
+        icon: '🕹️',
+        title: 'Rychlá rozehra',
+        desc: 'Dohraj 1 libovolnou hru.',
+        target: 1,
+        reward: 10,
+        metric: 'play_game'
+    },
+    {
+        id: 'extra_play_4',
+        period: 'daily',
+        icon: '🔥',
+        title: 'Herní tempo',
+        desc: 'Dohraj 4 libovolné hry.',
+        target: 4,
+        reward: 25,
+        metric: 'play_game'
+    },
+    {
+        id: 'extra_play_25',
+        period: 'weekly',
+        icon: '👑',
+        title: 'Legenda klubu',
+        desc: 'Dohraj 25 her (jakýchkoli).',
+        target: 25,
+        reward: 65,
+        metric: 'play_game'
+    },
+    {
+        id: 'extra_farkle_hot_dice_1',
+        period: 'daily',
+        icon: '🌋',
+        title: 'Horká ruka',
+        desc: 'Získej 1× Horké kostky ve Farkle.',
+        target: 1,
+        reward: 20,
+        metric: 'farkle_hot_dice'
+    },
+    {
+        id: 'extra_farkle_hot_dice_3',
+        period: 'weekly',
+        icon: '☄️',
+        title: 'Série horkých kostek',
+        desc: 'Získej 3× Horké kostky ve Farkle.',
+        target: 3,
+        reward: 40,
+        metric: 'farkle_hot_dice'
+    },
+    {
+        id: 'extra_farkle_win_2',
+        period: 'daily',
+        icon: '🎯',
+        title: 'Dvojitý zásah Farkle',
+        desc: 'Vyhraj 2 hry Farkle.',
+        target: 2,
+        reward: 35,
+        metric: 'farkle_win'
+    },
+    {
+        id: 'extra_farkle_win_6',
+        period: 'weekly',
+        icon: '🥇',
+        title: 'Král kostek',
+        desc: 'Vyhraj 6 her Farkle.',
+        target: 6,
+        reward: 70,
+        metric: 'farkle_win'
+    },
+    {
+        id: 'extra_farkle_bust_2',
+        period: 'daily',
+        icon: '😅',
+        title: 'Smolný den',
+        desc: '2× po sobě nehodit nic ve Farkle (bust).',
+        target: 2,
+        reward: 25,
+        metric: 'farkle_bust_streak'
+    },
+    {
+        id: 'extra_machacek_reveal_1',
+        period: 'daily',
+        icon: '🕵️',
+        title: 'Bystré oko',
+        desc: 'Vyhraj 1 hru Macháček odhalením.',
+        target: 1,
+        reward: 20,
+        metric: 'machacek_reveal_win'
+    },
+    {
+        id: 'extra_machacek_reveal_5',
+        period: 'weekly',
+        icon: '🔍',
+        title: 'Detektiv blafů',
+        desc: 'Vyhraj 5 her Macháček odhalením.',
+        target: 5,
+        reward: 55,
+        metric: 'machacek_reveal_win'
+    },
+    {
+        id: 'extra_machacek_win_2',
+        period: 'daily',
+        icon: '🎭',
+        title: 'Mistr blafu',
+        desc: 'Vyhraj 2 hry Macháček.',
+        target: 2,
+        reward: 35,
+        metric: 'machacek_win'
+    },
+    {
+        id: 'extra_machacek_win_6',
+        period: 'weekly',
+        icon: '🎩',
+        title: 'Velmistr Macháčka',
+        desc: 'Vyhraj 6 her Macháček.',
+        target: 6,
+        reward: 65,
+        metric: 'machacek_win'
+    },
+    {
+        id: 'extra_slot_spin_10',
+        period: 'daily',
+        icon: '🎰',
+        title: 'Deset otoček',
+        desc: 'Proveď 10 otoček na automatu.',
+        target: 10,
+        reward: 15,
+        metric: 'slot_spin'
+    },
+    {
+        id: 'extra_slot_spin_60',
+        period: 'weekly',
+        icon: '💫',
+        title: 'Válcový expert',
+        desc: 'Proveď 60 otoček na automatu.',
+        target: 60,
+        reward: 55,
+        metric: 'slot_spin'
+    },
+    {
+        id: 'extra_slot_win_2',
+        period: 'daily',
+        icon: '✨',
+        title: 'Malé štěstí',
+        desc: 'Získej 2 výherní otočky na automatu.',
+        target: 2,
+        reward: 20,
+        metric: 'slot_win'
+    },
+    {
+        id: 'extra_slot_win_12',
+        period: 'weekly',
+        icon: '💎',
+        title: 'Zlatá horečka',
+        desc: 'Získej 12 výherních otoček na automatu.',
+        target: 12,
+        reward: 60,
+        metric: 'slot_win'
+    },
+    {
+        id: 'extra_streak_3',
+        period: 'weekly',
+        icon: '📆',
+        title: '3 dny v řadě',
+        desc: '3 dny po sobě vyzvedni denní kredity.',
+        target: 3,
+        reward: 25,
+        metric: 'daily_claim_streak'
+    },
+    {
+        id: 'extra_daily_claim_alt',
+        period: 'daily',
+        icon: '🪙',
+        title: 'Ranní bonus',
+        desc: 'Vyzvedni si dnešní kredity z klubu.',
+        target: 1,
+        reward: 15,
+        metric: 'daily_claim'
+    }
+];
+
+export const ALL_CHALLENGES = [...CHALLENGES_DAILY, ...CHALLENGES_WEEKLY, ...CHALLENGES_EXTRA];
 export const CHALLENGE_MAP = Object.fromEntries(ALL_CHALLENGES.map(c => [c.id, c]));
