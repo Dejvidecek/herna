@@ -55,6 +55,7 @@ export function applyChallengeEventToUserData(userData, eventType, amount = 1, t
                 : 1;
             cs.lastStreakClaimDate = todayKey;
         }
+        cs.dailyProgress.daily_claim = 1;
         cs.weeklyProgress.daily_claim_streak = cs.dailyClaimStreak;
         return cs;
     }
@@ -63,6 +64,7 @@ export function applyChallengeEventToUserData(userData, eventType, amount = 1, t
         cs.farkleBustStreak += 1;
         const best = Math.max(Number(cs.dailyProgress.farkle_bust_streak) || 0, cs.farkleBustStreak);
         cs.dailyProgress.farkle_bust_streak = best;
+        cs.weeklyProgress.farkle_bust_streak = (Number(cs.weeklyProgress.farkle_bust_streak) || 0) + safeAmount;
         return cs;
     }
 
@@ -288,17 +290,16 @@ export function renderChallengesModal() {
     const weeklyHtml = CHALLENGES_WEEKLY.map(ch => renderChallengeTile(ch, cs)).join('');
 
     container.innerHTML = `
-        <div class="flex gap-6">
-            <div class="flex-1 min-w-0">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+            <div class="min-w-0">
                 <h3 class="text-sm font-extrabold text-amber-300 mb-3 flex items-center gap-2">
-                    <span>📅</span> Denní výzvy (5)
+                    <span>📅</span> Denní výzvy (${CHALLENGES_DAILY.length})
                 </h3>
                 <div class="space-y-2.5">${dailyHtml}</div>
             </div>
-            <div class="w-px bg-slate-700/60 self-stretch"></div>
-            <div class="flex-1 min-w-0">
+            <div class="min-w-0 md:border-l md:border-slate-700/60 md:pl-5">
                 <h3 class="text-sm font-extrabold text-sky-300 mb-3 flex items-center gap-2">
-                    <span>📆</span> Týdenní výzvy (10)
+                    <span>📆</span> Týdenní výzvy (${CHALLENGES_WEEKLY.length})
                 </h3>
                 <div class="space-y-2.5">${weeklyHtml}</div>
             </div>

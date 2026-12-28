@@ -20,7 +20,8 @@ import {
 import { escapeHtml, showToast } from '../utils.js';
 import { leaveRoomLocal } from '../room.js';
 import { startPresenceHeartbeat, stopPresenceHeartbeat } from '../presence.js';
-import { recordChallengeEvent, applyChallengeEventToUserData } from '../challenges.js';
+import { applyChallengeEventToUserData } from '../challenges.js';
+import { SHOP_ITEM_MAP, resolveUserCustomization } from '../catalog.js';
 
 // Všechny platné kombinace 2 a 3 linií stejného symbolu (bez vzniku nechtěné další linie)
 const SLOT_TWO_LINE_COMBOS = [
@@ -1139,6 +1140,14 @@ export function renderSlotRoomUI(cardFlipMode = 'none') {
     }
 
     // Válce + zvýraznění výherních čar + výherní tabulka (neodkrývat předčasně během animace)
+    const reelsFrame = document.getElementById('slot-reels-grid')?.parentElement;
+    if (reelsFrame) {
+        const frameOwner = activePlayer ? (state.allUsersMap?.[activePlayer.uid] || activePlayer) : state.userProfile;
+        const frameSkinId = resolveUserCustomization(frameOwner)?.games?.automat?.frameSkin || 'frame_classic';
+        const frameItem = SHOP_ITEM_MAP[frameSkinId];
+        reelsFrame.style.cssText = (frameSkinId !== 'frame_classic' && frameItem?.frameStyle) ? frameItem.frameStyle : '';
+    }
+
     if (!state.isSlotAnimating) {
         const highlightCells = new Set();
         if (Array.isArray(slot.winLines) && slot.winLines.length > 0) {
@@ -1483,6 +1492,10 @@ export async function takeSlotSeat() {
                 hostUid: myUid,
                 status: 'playing',
                 bet: normalizeSlotBet(room.bet),
+                seatHeartbeats: {
+                    ...(room.seatHeartbeats && typeof room.seatHeartbeats === 'object' ? room.seatHeartbeats : {}),
+                    [myUid]: Date.now()
+                },
                 slotState: {
                     ...slot,
                     grid: serializeSlotGrid(slot.grid),

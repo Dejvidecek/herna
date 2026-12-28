@@ -2,7 +2,6 @@ import { db, runTransaction, userDoc } from './firebase.js';
 import { state } from './state.js';
 import { escapeHtml, showToast } from './utils.js';
 import {
-    getLocalDateKey,
     getMsUntilNextMidnight,
     getDailyShopItems,
     getItemsByCategory,
@@ -11,8 +10,6 @@ import {
     RARITY_META,
     GAME_CUSTOMIZATION_FOLDERS,
     resolveUserCustomization,
-    getNameplateStyles,
-    getCardSkinPreviewStyle,
     renderStyledDiceSVG
 } from './catalog.js';
 
@@ -110,14 +107,14 @@ export function renderShopModal() {
     const inv = getUserInventorySet(state.userProfile);
     const credits = Math.max(0, Number(state.userProfile?.credits) || 0);
 
-    container.innerHTML = `<div class="grid grid-cols-4 gap-3">${items.map(item => {
+    container.innerHTML = items.map(item => {
         const owned = inv.has(item.id) || item.price === 0;
         const rarity = RARITY_META[item.rarity] || RARITY_META.common;
         const cat = SHOP_CATEGORIES[item.category];
         const canBuy = !owned && credits >= item.price;
 
         return `
-            <div class="rounded-2xl border ${rarity.cls} p-3 space-y-2.5">
+            <div class="rounded-2xl border ${rarity.cls} p-3 space-y-2.5 flex flex-col justify-between">
                 <div class="flex items-start justify-between gap-2">
                     <div class="min-w-0">
                         <div class="text-[10px] font-bold uppercase tracking-wider opacity-80">${cat?.icon || ''} ${escapeHtml(cat?.label || '')}</div>
@@ -142,7 +139,7 @@ export function renderShopModal() {
                 </div>
             </div>
         `;
-    }).join('')}</div>`;
+    }).join('');
 }
 
 export async function buyShopItem(itemId) {

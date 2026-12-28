@@ -183,7 +183,9 @@ export function getDailyShopItems(dateKey = getLocalDateKey()) {
         ...pickSeeded(pools.avatar, 1, rng),
         ...pickSeeded(pools.nameplateBg, 1, rng),
         ...pickSeeded(pools.nameColor, 1, rng),
-        ...pickSeeded(pools.diceSkin, 1, rng)
+        ...pickSeeded(pools.diceSkin, 1, rng),
+        ...pickSeeded(pools.cardSkin, 1, rng),
+        ...pickSeeded(pools.frameSkin, 1, rng)
     ];
 
     return selected;

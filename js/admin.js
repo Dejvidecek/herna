@@ -291,14 +291,6 @@ export function renderAdminUsersList() {
                                 <span class="font-mono text-slate-500">${safeUid}</span>
                                 <button type="button" data-admin-action="copy-uid" data-uid="${safeUid}" title="Zkopírovat UID"
                                     class="px-1 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[10px] transition">📋</button>
-                                <button type="button" data-admin-action="edit-email" data-uid="${safeUid}"
-                                    class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-sky-900/60 border border-sky-600/40 text-sky-200 hover:bg-sky-800 transition">
-                                    📧 E-mail
-                                </button>
-                                <button type="button" data-admin-action="reset-password" data-uid="${safeUid}"
-                                    class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-violet-900/60 border border-violet-600/40 text-violet-200 hover:bg-violet-800 transition">
-                                    🔑 Reset hesla
-                                </button>
                             </p>
                             <p class="text-[11px] text-slate-500 mt-0.5">
                                 Výhry: <strong class="text-slate-300">${wins}</strong> • Odehráno: <strong class="text-slate-300">${gamesPlayed}</strong>

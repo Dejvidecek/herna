@@ -309,21 +309,20 @@ async function advanceFarkleBust(tableId, expectedBustId, fallbackMeta) {
 
     bustAdvanceInFlightKey = guardKey;
     try {
-        await runTransaction(db, async (tx) => {
+        const res = await runTransaction(db, async (tx) => {
             const ref = roomDoc(tableId);
             const snap = await tx.get(ref);
-            if (!snap.exists()) return;
+            if (!snap.exists()) return null;
             const latest = snap.data();
             const gs = latest.gameState || {};
-            if (latest.status !== 'playing' || latest.gameType !== 'kostky') return;
-            if (!isSameBustState(gs, expectedBustId, fallbackMeta)) return;
+            if (latest.status !== 'playing' || latest.gameType !== 'kostky') return null;
+            if (!isSameBustState(gs, expectedBustId, fallbackMeta)) return null;
 
             const bustedUid = gs.activePlayerUid;
             const players = latest.players || [];
             const bustedNick = getPlayerNick(players, bustedUid);
             const chat = [...(latest.chat || []).slice(-38)];
             const lastTurnSummary = `💥 ${bustedNick} zapsal 0 bodů (nic nepadlo).`;
-            if (bustedUid) recordChallengeEvent(bustedUid, 'farkle_bust', 1).catch(() => {});
             const updatedScores = { ...(gs.scores || {}) };
 
             const transition = computePostTurnTransition(players, gs, bustedUid, updatedScores, lastTurnSummary, chat);
@@ -332,7 +331,7 @@ async function advanceFarkleBust(tableId, expectedBustId, fallbackMeta) {
                 const fin = buildFinalRankingAndPots(players, transition.nextGameState, false);
                 const payoutUids = Object.keys(fin.winningsByUid).filter(uid => fin.winningsByUid[uid] > 0);
                 const winRank1Set = new Set(fin.winnerUids);
-                const readUids = [...new Set([...payoutUids, ...fin.winnerUids])];
+                const readUids = [...new Set([...payoutUids, ...fin.winnerUids, ...(bustedUid ? [bustedUid] : [])])];
                 const uSnaps = await Promise.all(readUids.map(uid => tx.get(userDoc(uid))));
 
                 readUids.forEach((uid, idx) => {
@@ -340,26 +339,18 @@ async function advanceFarkleBust(tableId, expectedBustId, fallbackMeta) {
                     if (!uSnap.exists()) return;
                     const uData = uSnap.data();
                     const won = fin.winningsByUid[uid] || 0;
-                    const nextCs = applyChallengeEventToUserData(
-                        uData,
-                        winRank1Set.has(uid) ? 'farkle_win' : 'play_game',
-                        1
-                    );
-                    // play_game always, farkle_win for winners (already applied once above for winners)
-                    if (winRank1Set.has(uid)) {
-                        // also count play_game
-                        const cs2 = applyChallengeEventToUserData({ ...uData, challengeState: nextCs }, 'play_game', 1);
-                        tx.update(userDoc(uid), {
-                            credits: (uData.credits || 0) + won,
-                            wins: (uData.wins || 0) + 1,
-                            challengeState: cs2
-                        });
-                    } else {
-                        tx.update(userDoc(uid), {
-                            credits: (uData.credits || 0) + won,
-                            challengeState: nextCs
-                        });
+                    let cs = applyChallengeEventToUserData(uData, 'play_game', 1);
+                    if (uid === bustedUid) {
+                        cs = applyChallengeEventToUserData({ ...uData, challengeState: cs }, 'farkle_bust', 1);
                     }
+                    if (winRank1Set.has(uid)) {
+                        cs = applyChallengeEventToUserData({ ...uData, challengeState: cs }, 'farkle_win', 1);
+                    }
+                    tx.update(userDoc(uid), {
+                        credits: (uData.credits || 0) + won,
+                        wins: (uData.wins || 0) + (winRank1Set.has(uid) ? 1 : 0),
+                        challengeState: cs
+                    });
                 });
 
                 transition.chat.push({
@@ -385,15 +376,36 @@ async function advanceFarkleBust(tableId, expectedBustId, fallbackMeta) {
                     },
                     chat: transition.chat
                 });
-            } else {
-                tx.update(ref, {
-                    gameState: transition.nextGameState,
-                    chat: transition.chat
-                });
+                return latest.isDuel ? {
+                    duelRoom: { ...latest, id: tableId },
+                    winnerUids: fin.winnerUids,
+                    summaryText: fin.summaryText
+                } : null;
             }
+
+            if (bustedUid) {
+                const bSnap = await tx.get(userDoc(bustedUid));
+                if (bSnap.exists()) {
+                    const bData = bSnap.data();
+                    const nextCs = applyChallengeEventToUserData(bData, 'farkle_bust', 1);
+                    tx.update(userDoc(bustedUid), { challengeState: nextCs });
+                }
+            }
+
+            tx.update(ref, {
+                gameState: transition.nextGameState,
+                chat: transition.chat
+            });
+            return null;
         });
 
         localSelectedIds = new Set();
+        if (res?.duelRoom) {
+            finalizeDuelMatch(res.duelRoom, {
+                winnerUids: res.winnerUids || [],
+                summaryText: res.summaryText || 'Duel Farkle skončil.'
+            });
+        }
     } catch (err) {
         console.error('Chyba automatického předání tahu po bustu:', err);
         bustAdvanceInFlightKey = null;
@@ -1399,7 +1411,7 @@ export function renderKostkyTable(room, isPlayer, isHost) {
                     </div>
                     <div class="flex items-center justify-center gap-1.5 flex-wrap min-h-[46px]">
                         ${r
-                            ? r.dice.map(d => diceSvgForUid(r.uid || gs.activePlayerUid, d, isJustRolled, 'w-10 h-10 sm:w-11 sm:h-11')).join('')
+                            ? r.dice.map(d => diceSvgForUid(uid, d, isJustRolled, 'w-10 h-10 sm:w-11 sm:h-11')).join('')
                             : `<span class="text-xs text-emerald-200/50 italic">Zatím nehodil rozhoz</span>`}
                     </div>
                     ${r ? `<p class="text-[11px] text-emerald-200/80 text-center mt-1.5">${escapeHtml(r.label)}</p>` : ''}
@@ -1919,18 +1931,16 @@ export async function rollAgainFarkle() {
                 },
                 chat
             });
-            return { status: 'ok' };
+            return { status: 'ok', isHot, isBust };
         });
 
         if (result?.status === 'ok') {
             localSelectedIds = new Set();
-            // Hot dice challenge — pokud room ukazuje banner
-            const gsNow = state.currentRoomData?.gameState;
-            if (gsNow?.hotDiceBanner && state.currentUser?.uid) {
-                recordChallengeEvent(state.currentUser.uid, 'farkle_hot_dice', 1).catch(() => {});
+            if (result.isHot) {
+                recordChallengeEvent(myUid, 'farkle_hot_dice', 1).catch(() => {});
             }
-            if (gsNow && !gsNow.isBust && state.currentUser?.uid) {
-                recordChallengeEvent(state.currentUser.uid, 'farkle_score_kept', 1).catch(() => {});
+            if (!result.isBust) {
+                recordChallengeEvent(myUid, 'farkle_score_kept', 1).catch(() => {});
             }
         } else if (result?.status === 'banned') {
             showToast('Tvůj účet je zablokován.', 'error');
@@ -2011,7 +2021,7 @@ export async function bankFarkleScore() {
                 const fin = buildFinalRankingAndPots(players, transition.nextGameState, false);
                 const payoutUids = Object.keys(fin.winningsByUid).filter(uid => (Number(fin.winningsByUid[uid]) || 0) > 0);
                 const winRank1Set = new Set(fin.winnerUids);
-                const readUids = [...new Set([...payoutUids, ...fin.winnerUids])];
+                const readUids = [...new Set([...payoutUids, ...fin.winnerUids, myUid])];
                 const uSnaps = await Promise.all(
                     readUids.map(uid => uid === myUid ? Promise.resolve(mySnap) : tx.get(userDoc(uid)))
                 );
@@ -2022,6 +2032,9 @@ export async function bankFarkleScore() {
                     const uData = uSnap.data();
                     const won = Math.max(0, Number(fin.winningsByUid[uid]) || 0);
                     let cs = applyChallengeEventToUserData(uData, 'play_game', 1);
+                    if (uid === myUid) {
+                        cs = applyChallengeEventToUserData({ ...uData, challengeState: cs }, 'farkle_score_kept', 1);
+                    }
                     if (winRank1Set.has(uid)) {
                         cs = applyChallengeEventToUserData({ ...uData, challengeState: cs }, 'farkle_win', 1);
                     }
@@ -2055,23 +2068,30 @@ export async function bankFarkleScore() {
                     },
                     chat: transition.chat
                 });
+                return {
+                    status: 'ok',
+                    finalized: true,
+                    duelRoom: latest.isDuel ? { ...latest, id: tableId } : null,
+                    winnerUids: fin.winnerUids,
+                    summaryText: fin.summaryText
+                };
             } else {
+                const nextCs = applyChallengeEventToUserData(myData, 'farkle_score_kept', 1);
+                tx.update(uRef, { challengeState: nextCs });
                 tx.update(ref, {
                     gameState: transition.nextGameState,
                     chat: transition.chat
                 });
             }
-            return { status: 'ok' };
+            return { status: 'ok', finalized: false };
         });
 
         if (result?.status === 'ok') {
             localSelectedIds = new Set();
-            const roomAfter = state.currentRoomData;
-            if (roomAfter?.isDuel && roomAfter?.status === 'round_end') {
-                const gs = roomAfter.gameState || {};
-                finalizeDuelMatch(roomAfter, {
-                    winnerUids: gs.winnerUids || [],
-                    summaryText: gs.summaryText || 'Duel Farkle skončil.'
+            if (result.duelRoom) {
+                finalizeDuelMatch(result.duelRoom, {
+                    winnerUids: result.winnerUids || [],
+                    summaryText: result.summaryText || 'Duel Farkle skončil.'
                 });
             }
         } else if (result?.status === 'banned') {
@@ -2328,10 +2348,20 @@ export async function rollFarkleTiebreak() {
                 },
                 chat
             });
-            return { status: 'ok' };
+            return {
+                status: 'ok',
+                duelRoom: latest.isDuel ? { ...latest, id: tableId } : null,
+                winnerUids: fin.winnerUids,
+                summaryText: fin.summaryText
+            };
         });
 
-        if (result?.status === 'banned') {
+        if (result?.status === 'ok' && result.duelRoom) {
+            finalizeDuelMatch(result.duelRoom, {
+                winnerUids: result.winnerUids || [],
+                summaryText: result.summaryText || 'Duel Farkle skončil.'
+            });
+        } else if (result?.status === 'banned') {
             showToast('Tvůj účet je zablokován.', 'error');
         }
     } catch (err) {

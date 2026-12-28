@@ -27,6 +27,7 @@ import { initPresenceListeners, sweepStaleSeatsInAllRooms } from './presence.js'
 
 let authSessionGen = 0;
 let isLoggingOut = false;
+let staleSeatSweepInterval = null;
 
 function stopFirestoreListeners() {
     if (state.unsubscribeUsers) { state.unsubscribeUsers(); state.unsubscribeUsers = null; }
@@ -130,6 +131,7 @@ export function stopRealtimeListeners() {
     stopFirestoreListeners();
     if (state.unsubscribeRoom) { state.unsubscribeRoom(); state.unsubscribeRoom = null; }
     if (state.countdownInterval) { clearInterval(state.countdownInterval); state.countdownInterval = null; }
+    if (staleSeatSweepInterval) { clearInterval(staleSeatSweepInterval); staleSeatSweepInterval = null; }
 }
 
 export function showBannedScreen(reason) {
@@ -384,4 +386,14 @@ export function startRealtimeListeners() {
         renderFixedTables();
         refreshAdminPanelIfOpen();
     }, (err) => console.error('Chyba listeneru stolů:', err));
+
+    if (staleSeatSweepInterval) clearInterval(staleSeatSweepInterval);
+    staleSeatSweepInterval = setInterval(() => {
+        if (isLoggingOut || myGen !== authSessionGen) return;
+        const roomsToSweep = { ...state.fixedTablesMap };
+        if (state.currentRoomId && state.currentRoomData) {
+            roomsToSweep[state.currentRoomId] = state.currentRoomData;
+        }
+        sweepStaleSeatsInAllRooms(roomsToSweep);
+    }, 15000);
 }

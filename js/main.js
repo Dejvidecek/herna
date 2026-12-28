@@ -12,7 +12,7 @@ import {
     writeUserUpdate
 } from './firebase.js';
 import { state } from './state.js';
-import { getTodayStr, showToast, renderAvatarPicker, escapeHtml } from './utils.js';
+import { getTodayStr, showToast, escapeHtml } from './utils.js';
 import {
     switchAuthTab,
     showAuthError,
@@ -37,7 +37,6 @@ import {
 import { openShopModal, closeShopModal, renderProfileCustomizationFolders } from './shop.js';
 import { openChallengesModal, closeChallengesModal } from './challenges.js';
 import {
-    openDuelChallengeModal,
     closeDuelChallengeModal,
     sendDuelChallenge,
     renderProfileMatchHistory
@@ -404,10 +403,16 @@ function initUIEvents() {
         if (e.key !== 'Escape') return;
         if (document.getElementById('admin-action-modal')?.classList.contains('hidden') === false) {
             closeAdminActionModal();
-        } else if (document.getElementById('profile-modal')?.classList.contains('hidden') === false) {
-            closeProfileModal();
+        } else if (document.getElementById('duel-challenge-modal')?.classList.contains('hidden') === false) {
+            closeDuelChallengeModal();
+        } else if (document.getElementById('challenges-modal')?.classList.contains('hidden') === false) {
+            closeChallengesModal();
+        } else if (document.getElementById('shop-modal')?.classList.contains('hidden') === false) {
+            closeShopModal();
         } else if (document.getElementById('admin-modal')?.classList.contains('hidden') === false) {
             closeAdminModal();
+        } else if (document.getElementById('profile-modal')?.classList.contains('hidden') === false) {
+            closeProfileModal();
         }
     });
 }

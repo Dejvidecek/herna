@@ -10,7 +10,7 @@ import {
     showToast
 } from '../utils.js';
 import { renderHostPreGameControls } from '../room.js';
-import { recordChallengeEvent, applyChallengeEventToUserData } from '../challenges.js';
+import { applyChallengeEventToUserData } from '../challenges.js';
 import { finalizeDuelMatch } from '../duels.js';
 
 function diceSvgForUid(uid, value, animate = false, sizeClass) {
@@ -67,21 +67,7 @@ function bindMachacekEvents() {
     });
 }
 
-let lastDuelFinalizeKey = null;
-
 export function renderMachacekTable(room, isPlayer, isHost) {
-    // Po skončení duelu ulož historii a vrať hráče do lobby
-    if (room?.isDuel && room.status === 'round_end') {
-        const key = `${room.id}_${room.gameState?.summaryText || ''}`;
-        if (lastDuelFinalizeKey !== key) {
-            lastDuelFinalizeKey = key;
-            finalizeDuelMatch(room, {
-                winnerUids: room.gameState?.winnerUid ? [room.gameState.winnerUid] : (room.gameState?.aliveUids || []).slice(0, 1),
-                summaryText: room.gameState?.summaryText || room.gameState?.lastRevealMessage || 'Duel Macháček skončil.'
-            });
-        }
-    }
-
     const statusText = document.getElementById('table-status-text');
     const center = document.getElementById('table-center-content');
     const actions = document.getElementById('table-actions-area');
@@ -162,8 +148,8 @@ export function renderMachacekTable(room, isPlayer, isHost) {
                 <div class="bg-black/50 border border-amber-400/50 rounded-2xl p-5 text-center space-y-3 max-w-md w-full">
                     <p class="text-xs uppercase tracking-wider text-amber-300 font-bold">🤫 Tvůj tajný hod (ostatní ho nevidí)</p>
                     <div class="flex items-center justify-center gap-4">
-                        ${diceSvgForUid(gs.activePlayerUid || gs.currentUid, gs.pendingRoll[0], true)}
-                        ${diceSvgForUid(gs.activePlayerUid || gs.currentUid, gs.pendingRoll[1], true)}
+                        ${diceSvgForUid(gs.activePlayerUid, gs.pendingRoll[0], true)}
+                        ${diceSvgForUid(gs.activePlayerUid, gs.pendingRoll[1], true)}
                     </div>
                     <p class="text-base font-extrabold text-white">Padlo ti: <span class="text-amber-300">${escapeHtml(realLabel)}</span></p>
                 </div>
@@ -300,7 +286,12 @@ export async function rollMachacekSecret() {
             return { status: 'ok' };
         });
 
-        if (result?.status === 'banned') {
+        if (result?.status === 'round_end' && result.duelRoom) {
+            finalizeDuelMatch(result.duelRoom, {
+                winnerUids: result.winnerUids || [],
+                summaryText: result.summaryText || 'Duel Macháček skončil.'
+            });
+        } else if (result?.status === 'banned') {
             showToast('Tvůj účet je zablokován.', 'error');
         }
     } catch (err) {
@@ -367,7 +358,12 @@ export async function believeMachacek() {
             return { status: 'ok' };
         });
 
-        if (result?.status === 'banned') {
+        if (result?.status === 'round_end' && result.duelRoom) {
+            finalizeDuelMatch(result.duelRoom, {
+                winnerUids: result.winnerUids || [],
+                summaryText: result.summaryText || 'Duel Macháček skončil.'
+            });
+        } else if (result?.status === 'banned') {
             showToast('Tvůj účet je zablokován.', 'error');
         }
     } catch (err) {
@@ -548,26 +544,38 @@ export async function doubtMachacek() {
             if (nextAlive.length <= 1) {
                 const winnerUid = nextAlive[0] || null;
                 const pot = Math.max(0, Number(room.pot) || 0);
-                let winnerSnap = null;
-                if (winnerUid) {
-                    winnerSnap = winnerUid === myUid ? uSnap : await tx.get(userDoc(winnerUid));
-                }
+                const allPlayerUids = [...new Set(players.map(p => p?.uid).filter(Boolean))];
+                const readUids = [...new Set([...allPlayerUids, ...(winnerUid ? [winnerUid] : [])])];
+                const uSnaps = await Promise.all(
+                    readUids.map(uid => uid === myUid ? Promise.resolve(uSnap) : tx.get(userDoc(uid)))
+                );
+                const snapByUid = new Map(readUids.map((uid, idx) => [uid, uSnaps[idx]]));
 
-                const winnerData = winnerSnap?.exists() ? winnerSnap.data() : null;
+                const winnerData = winnerUid && snapByUid.get(winnerUid)?.exists()
+                    ? snapByUid.get(winnerUid).data()
+                    : null;
                 const winnerName = winnerData?.nickname || getPlayerDisplayName(players, winnerUid);
-                if (winnerUid && winnerData) {
-                    let cs = applyChallengeEventToUserData(winnerData, 'machacek_win', 1);
-                    cs = applyChallengeEventToUserData({ ...winnerData, challengeState: cs }, 'play_game', 1);
-                    // Odhalení (reveal) — pokud byla poslední akce reveal
-                    if (gs.lastRevealMessage) {
-                        cs = applyChallengeEventToUserData({ ...winnerData, challengeState: cs }, 'machacek_reveal_win', 1);
+                const wonByReveal = Boolean(winnerUid && winnerUid === myUid && !declarerToldTruth);
+
+                readUids.forEach((uid) => {
+                    const snapItem = snapByUid.get(uid);
+                    if (!snapItem?.exists()) return;
+                    const pData = snapItem.data();
+                    let cs = applyChallengeEventToUserData(pData, 'play_game', 1);
+                    if (uid === winnerUid) {
+                        cs = applyChallengeEventToUserData({ ...pData, challengeState: cs }, 'machacek_win', 1);
+                        if (wonByReveal) {
+                            cs = applyChallengeEventToUserData({ ...pData, challengeState: cs }, 'machacek_reveal_win', 1);
+                        }
+                        tx.update(userDoc(uid), {
+                            credits: (Number(pData.credits) || 0) + pot,
+                            wins: (Number(pData.wins) || 0) + 1,
+                            challengeState: cs
+                        });
+                    } else {
+                        tx.update(userDoc(uid), { challengeState: cs });
                     }
-                    tx.update(userDoc(winnerUid), {
-                        credits: (Number(winnerData.credits) || 0) + pot,
-                        wins: (Number(winnerData.wins) || 0) + 1,
-                        challengeState: cs
-                    });
-                }
+                });
 
                 const summaryText = `🏆 ${winnerName} vyhrál Macháčka a bere celý bank ${pot} 🪙!`;
                 chat.push({
@@ -596,7 +604,12 @@ export async function doubtMachacek() {
                     pot: 0,
                     chat
                 });
-                return { status: 'round_end' };
+                return {
+                    status: 'round_end',
+                    duelRoom: room.isDuel ? { ...room, id: roomId } : null,
+                    winnerUids: winnerUid ? [winnerUid] : [],
+                    summaryText
+                };
             }
 
             const starterUid = declarerToldTruth
@@ -621,7 +634,12 @@ export async function doubtMachacek() {
             return { status: 'ok' };
         });
 
-        if (result?.status === 'banned') {
+        if (result?.status === 'round_end' && result.duelRoom) {
+            finalizeDuelMatch(result.duelRoom, {
+                winnerUids: result.winnerUids || [],
+                summaryText: result.summaryText || 'Duel Macháček skončil.'
+            });
+        } else if (result?.status === 'banned') {
             showToast('Tvůj účet je zablokován.', 'error');
         } else if (result?.status === 'invalid_state') {
             showToast('Kostky nelze odhalit v aktuálním stavu hry.', 'error');

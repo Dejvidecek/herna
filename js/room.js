@@ -302,6 +302,12 @@ export async function removePlayerFromTableById(tableId, targetUid, reasonMessag
                 chat
             };
 
+            if (room.seatHeartbeats && typeof room.seatHeartbeats === 'object') {
+                const nextBeats = { ...room.seatHeartbeats };
+                delete nextBeats[targetUid];
+                updatePayload.seatHeartbeats = nextBeats;
+            }
+
             if (wasPlayer) {
                 const uncollectedWin = Math.max(0, Number(slot.pendingWin) || 0);
                 if (uncollectedWin > 0) {
@@ -444,6 +450,7 @@ export async function removePlayerFromTableById(tableId, targetUid, reasonMessag
 
             const summaryText = `🏆 ${survivor.nickname} vyhrává celý bank ${pot} 🪙 (zůstal u stolu poslední)!`;
             updatePayload.status = 'round_end';
+            updatePayload.pot = 0;
 
             if (room.gameType === 'kostky') {
                 const prevGs = room.gameState || {};

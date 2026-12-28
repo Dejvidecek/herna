@@ -15,7 +15,6 @@ import {
     roomDoc,
     userDoc,
     matchHistoryCol,
-    deleteDuelRecord,
     deleteDoc
 } from './firebase.js';
 import { state, createDefaultTableData, FIXED_TABLES_CONFIG, normalizeFarkleBet } from './state.js';
@@ -182,6 +181,24 @@ export async function acceptDuel(duelId) {
                 throw new Error('Pozvánka vypršela');
             }
 
+            const [p1Snap, p2Snap] = await Promise.all([
+                tx.get(userDoc(duel.player1Uid)),
+                tx.get(userDoc(duel.player2Uid))
+            ]);
+            const p1Data = p1Snap.exists() ? p1Snap.data() : null;
+            const p2Data = p2Snap.exists() ? p2Snap.data() : null;
+            if (!p1Data || p1Data.banned) throw new Error('Vyzyvatel není dostupný');
+            if (!p2Data || p2Data.banned) throw new Error('Tvůj účet není dostupný');
+
+            const bet = Number(duel.bet) || 2;
+            if ((Number(p2Data.credits) || 0) < bet) {
+                throw new Error(`Nemáš dost kreditů na sázku ${bet} 🪙`);
+            }
+            if ((Number(p1Data.credits) || 0) < bet) {
+                tx.update(dRef, { status: 'cancelled' });
+                throw new Error('Soupeř už nemá dost kreditů na tuto sázku');
+            }
+
             const cfg = gameConfigForType(duel.gameType);
             roomId = makePrivateRoomId(duelId);
             const roomPayload = buildPrivateRoomPayload(duel, cfg);
@@ -270,6 +287,23 @@ export async function finalizeDuelMatch(room, result = {}) {
     const summaryText = result.summaryText || 'Duel skončil.';
 
     try {
+        // Atomicky označíme duel jako finished — zabrání duplicitní historii a dvojím výzvám
+        let didMarkFinished = false;
+        await runTransaction(db, async (tx) => {
+            const dRef = duelDoc(duelId);
+            const dSnap = await tx.get(dRef);
+            if (!dSnap.exists()) return;
+            if (dSnap.data()?.status === 'finished') return;
+            tx.update(dRef, {
+                status: 'finished',
+                winnerUids,
+                summaryText,
+                finishedAt: Date.now()
+            });
+            didMarkFinished = true;
+        });
+        if (!didMarkFinished) return;
+
         // Historie
         await addDoc(matchHistoryCol(), {
             type: 'duel',
@@ -288,30 +322,10 @@ export async function finalizeDuelMatch(room, result = {}) {
             finishedAt: Date.now()
         });
 
-        // Challenge: duel_win pro vítěze
+        // Challenge: duel_win pro vítěze (play_game už počítá samotná hra)
         for (const wUid of winnerUids) {
             recordChallengeEvent(wUid, 'duel_win', 1).catch(() => {});
-            recordChallengeEvent(wUid, 'play_game', 1).catch(() => {});
         }
-        for (const uid of playerUids) {
-            if (!winnerUids.includes(uid)) {
-                recordChallengeEvent(uid, 'play_game', 1).catch(() => {});
-            }
-        }
-
-        // Označ duel finished
-        await runTransaction(db, async (tx) => {
-            const dRef = duelDoc(duelId);
-            const dSnap = await tx.get(dRef);
-            if (dSnap.exists()) {
-                tx.update(dRef, {
-                    status: 'finished',
-                    winnerUids,
-                    summaryText,
-                    finishedAt: Date.now()
-                });
-            }
-        });
 
         // Po krátké pauze vyčisti room a vrať hráče do lobby
         setTimeout(async () => {
@@ -373,11 +387,13 @@ export function startDuelListeners() {
     unsubscribeOutgoingDuels = onSnapshot(outgoingQ, (snap) => {
         snap.forEach(docSnap => {
             const d = { id: docSnap.id, ...docSnap.data() };
-            // Když soupeř přijal — přesměruj challengera ke stolu
+            // Když soupeř přijal — přesměruj challengera ke stolu (nebo upozorni, pokud už je v jiné místnosti)
             if (d.status === 'active' && d.roomId && state.currentRoomId !== d.roomId) {
                 if (!state.currentRoomId) {
                     showToast('Soupeř přijal duel! Připojuji…', 'success');
                     import('./room.js').then(({ openRoomView }) => openRoomView(d.roomId));
+                } else {
+                    showToast(`⚔️ ${d.player2Nick || 'Soupeř'} přijal tvůj duel! Opusť aktuální stůl pro připojení.`, 'gold');
                 }
             }
         });
