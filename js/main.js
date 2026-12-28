@@ -37,11 +37,6 @@ import {
 import { openShopModal, closeShopModal, renderProfileCustomizationFolders } from './shop.js';
 import { getEquippedAvatarEmoji } from './catalog.js';
 import { openChallengesModal, closeChallengesModal } from './challenges.js';
-import {
-    closeDuelChallengeModal,
-    sendDuelChallenge,
-    renderProfileMatchHistory
-} from './duels.js';
 
 let isRegistering = false;
 
@@ -110,7 +105,6 @@ function openProfileModal() {
     const picker = document.getElementById('profile-avatar-picker');
     if (picker) picker.innerHTML = `<div class="text-4xl">${escapeHtml(state.profileSelectedAvatar)}</div>`;
     try { renderProfileCustomizationFolders(); } catch (e) { console.error(e); }
-    try { renderProfileMatchHistory(); } catch (e) { console.error(e); }
     modal.classList.remove('hidden');
 }
 
@@ -353,14 +347,6 @@ function initUIEvents() {
         if (e.target.id === 'challenges-modal') closeChallengesModal();
     });
 
-    // Duel challenge modal
-    document.getElementById('close-duel-challenge-modal')?.addEventListener('click', () => closeDuelChallengeModal());
-    document.getElementById('cancel-duel-challenge-btn')?.addEventListener('click', () => closeDuelChallengeModal());
-    document.getElementById('confirm-duel-challenge-btn')?.addEventListener('click', () => sendDuelChallenge());
-    document.getElementById('duel-challenge-modal')?.addEventListener('click', (e) => {
-        if (e.target.id === 'duel-challenge-modal') closeDuelChallengeModal();
-    });
-
     // Admin Modal
     document.getElementById('close-admin-modal')?.addEventListener('click', () => closeAdminModal());
     document.getElementById('admin-modal')?.addEventListener('click', (e) => {
@@ -404,8 +390,6 @@ function initUIEvents() {
         if (e.key !== 'Escape') return;
         if (document.getElementById('admin-action-modal')?.classList.contains('hidden') === false) {
             closeAdminActionModal();
-        } else if (document.getElementById('duel-challenge-modal')?.classList.contains('hidden') === false) {
-            closeDuelChallengeModal();
         } else if (document.getElementById('challenges-modal')?.classList.contains('hidden') === false) {
             closeChallengesModal();
         } else if (document.getElementById('shop-modal')?.classList.contains('hidden') === false) {

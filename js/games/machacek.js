@@ -11,7 +11,6 @@ import {
 } from '../utils.js';
 import { renderHostPreGameControls } from '../room.js';
 import { applyChallengeEventToUserData } from '../challenges.js';
-import { finalizeDuelMatch } from '../duels.js';
 
 function diceSvgForUid(uid, value, animate = false, sizeClass) {
     const skin = getPlayerDiceSkin(uid, 'machacek');
@@ -286,12 +285,7 @@ export async function rollMachacekSecret() {
             return { status: 'ok' };
         });
 
-        if (result?.status === 'round_end' && result.duelRoom) {
-            finalizeDuelMatch(result.duelRoom, {
-                winnerUids: result.winnerUids || [],
-                summaryText: result.summaryText || 'Duel Macháček skončil.'
-            });
-        } else if (result?.status === 'banned') {
+        if (result?.status === 'banned') {
             showToast('Tvůj účet je zablokován.', 'error');
         }
     } catch (err) {
@@ -358,12 +352,7 @@ export async function believeMachacek() {
             return { status: 'ok' };
         });
 
-        if (result?.status === 'round_end' && result.duelRoom) {
-            finalizeDuelMatch(result.duelRoom, {
-                winnerUids: result.winnerUids || [],
-                summaryText: result.summaryText || 'Duel Macháček skončil.'
-            });
-        } else if (result?.status === 'banned') {
+        if (result?.status === 'banned') {
             showToast('Tvůj účet je zablokován.', 'error');
         }
     } catch (err) {
@@ -606,7 +595,6 @@ export async function doubtMachacek() {
                 });
                 return {
                     status: 'round_end',
-                    duelRoom: room.isDuel ? { ...room, id: roomId } : null,
                     winnerUids: winnerUid ? [winnerUid] : [],
                     summaryText
                 };
@@ -634,12 +622,7 @@ export async function doubtMachacek() {
             return { status: 'ok' };
         });
 
-        if (result?.status === 'round_end' && result.duelRoom) {
-            finalizeDuelMatch(result.duelRoom, {
-                winnerUids: result.winnerUids || [],
-                summaryText: result.summaryText || 'Duel Macháček skončil.'
-            });
-        } else if (result?.status === 'banned') {
+        if (result?.status === 'banned') {
             showToast('Tvůj účet je zablokován.', 'error');
         } else if (result?.status === 'invalid_state') {
             showToast('Kostky nelze odhalit v aktuálním stavu hry.', 'error');

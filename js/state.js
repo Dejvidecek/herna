@@ -20,10 +20,6 @@ export const state = {
     adminActiveTab: 'users',
     pendingAdminConfirmHandler: null,
 
-    // Duely / presence
-    pendingDuelTargetUid: null,
-    unsubscribeDuels: null,
-
     // Stav animace a zvuku Výherního automatu
     slotSoundEnabled: true,
     slotAudioCtx: null,

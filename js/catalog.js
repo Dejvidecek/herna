@@ -433,16 +433,6 @@ export const CHALLENGES_WEEKLY = [
         metric: 'machacek_reveal_win'
     },
     {
-        id: 'weekly_duel_wins',
-        period: 'weekly',
-        icon: '⚔️',
-        title: 'Duelant',
-        desc: 'Vyhraj 2 soukromé duely 1v1.',
-        target: 2,
-        reward: 30,
-        metric: 'duel_win'
-    },
-    {
         id: 'weekly_slot_win_5',
         period: 'weekly',
         icon: '⭐',

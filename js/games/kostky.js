@@ -2,7 +2,6 @@ import { db, runTransaction, roomDoc, userDoc } from '../firebase.js';
 import { state, FARKLE_TARGET } from '../state.js';
 import { escapeHtml, escapeJsAttr, renderDiceSVG, getPlayerDiceSkin, showToast } from '../utils.js';
 import { recordChallengeEvent, applyChallengeEventToUserData } from '../challenges.js';
-import { finalizeDuelMatch } from '../duels.js';
 import { getNameplateStyles, getEquippedAvatarEmoji, resolveUserCustomization } from '../catalog.js';
 
 
@@ -377,11 +376,7 @@ async function advanceFarkleBust(tableId, expectedBustId, fallbackMeta) {
                     },
                     chat: transition.chat
                 });
-                return latest.isDuel ? {
-                    duelRoom: { ...latest, id: tableId },
-                    winnerUids: fin.winnerUids,
-                    summaryText: fin.summaryText
-                } : null;
+                return null;
             }
 
             if (bustedUid) {
@@ -401,12 +396,6 @@ async function advanceFarkleBust(tableId, expectedBustId, fallbackMeta) {
         });
 
         localSelectedIds = new Set();
-        if (res?.duelRoom) {
-            finalizeDuelMatch(res.duelRoom, {
-                winnerUids: res.winnerUids || [],
-                summaryText: res.summaryText || 'Duel Farkle skončil.'
-            });
-        }
     } catch (err) {
         console.error('Chyba automatického předání tahu po bustu:', err);
         bustAdvanceInFlightKey = null;
@@ -2085,7 +2074,6 @@ export async function bankFarkleScore() {
                 return {
                     status: 'ok',
                     finalized: true,
-                    duelRoom: latest.isDuel ? { ...latest, id: tableId } : null,
                     winnerUids: fin.winnerUids,
                     summaryText: fin.summaryText
                 };
@@ -2102,12 +2090,6 @@ export async function bankFarkleScore() {
 
         if (result?.status === 'ok') {
             localSelectedIds = new Set();
-            if (result.duelRoom) {
-                finalizeDuelMatch(result.duelRoom, {
-                    winnerUids: result.winnerUids || [],
-                    summaryText: result.summaryText || 'Duel Farkle skončil.'
-                });
-            }
         } else if (result?.status === 'banned') {
             showToast('Tvůj účet je zablokován.', 'error');
         }
@@ -2364,18 +2346,12 @@ export async function rollFarkleTiebreak() {
             });
             return {
                 status: 'ok',
-                duelRoom: latest.isDuel ? { ...latest, id: tableId } : null,
                 winnerUids: fin.winnerUids,
                 summaryText: fin.summaryText
             };
         });
 
-        if (result?.status === 'ok' && result.duelRoom) {
-            finalizeDuelMatch(result.duelRoom, {
-                winnerUids: result.winnerUids || [],
-                summaryText: result.summaryText || 'Duel Farkle skončil.'
-            });
-        } else if (result?.status === 'banned') {
+        if (result?.status === 'banned') {
             showToast('Tvůj účet je zablokován.', 'error');
         }
     } catch (err) {

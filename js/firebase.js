@@ -85,10 +85,6 @@ export const userDoc = (uid) => doc(db, 'users', assertValidDocId(uid, 'user'));
 export const roomsCol = () => collection(db, 'rooms');
 export const roomDoc = (roomId) => doc(db, 'rooms', assertValidDocId(roomId, 'room'));
 export const adminsCol = () => collection(db, 'admins');
-export const duelsCol = () => collection(db, 'duels');
-export const duelDoc = (duelId) => doc(db, 'duels', assertValidDocId(duelId, 'duel'));
-export const matchHistoryCol = () => collection(db, 'matchHistory');
-export const matchHistoryDoc = (historyId) => doc(db, 'matchHistory', assertValidDocId(historyId, 'matchHistory'));
 
 // Pomocné funkce pro čtení a zápis
 export async function readRoom(tableId) {
@@ -113,18 +109,4 @@ export async function deleteUserRecord(uid) {
 export async function readUser(uid) {
     const snap = await getDoc(userDoc(uid));
     return snap.exists() ? { ...snap.data(), uid: snap.id } : null;
-}
-
-export async function readDuel(duelId) {
-    const snap = await getDoc(duelDoc(duelId));
-    return snap.exists() ? { ...snap.data(), id: snap.id } : null;
-}
-
-export async function writeDuelUpdate(duelId, payload) {
-    assertPlainPayload(payload, 'duel');
-    return updateDoc(duelDoc(duelId), payload);
-}
-
-export async function deleteDuelRecord(duelId) {
-    return deleteDoc(duelDoc(duelId));
 }

@@ -140,12 +140,6 @@ export function renderLeaderboard(users) {
                     ? '🥉'
                     : `<span class="text-slate-500 font-bold w-5 text-center">${idx + 1}.</span>`;
 
-        const duelBtn = (!isMe && state.currentUser)
-            ? `<button type="button" onclick="openDuelChallengeModal('${escapeHtml(u.uid)}')"
-                    class="shrink-0 px-2 py-1 rounded-lg text-[10px] font-bold bg-rose-900/40 border border-rose-600/40 text-rose-200 hover:bg-rose-800/60 transition"
-                    title="Vyzvat na duel">⚔️</button>`
-            : '';
-
         const np = getNameplateStyles(resolveUserCustomization(u));
         const avatarEmoji = getEquippedAvatarEmoji(u);
 
@@ -168,7 +162,6 @@ export function renderLeaderboard(users) {
                         🪙 ${credits}
                     </div>
                 </div>
-                ${duelBtn}
             </div>
         `;
     }).join('');

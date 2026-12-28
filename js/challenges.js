@@ -113,7 +113,7 @@ export function applyChallengeEventToUserData(userData, eventType, amount = 1, t
 
     if (eventType === 'play_game' || eventType === 'farkle_win' || eventType === 'farkle_hot_dice'
         || eventType === 'machacek_win' || eventType === 'machacek_reveal_win'
-        || eventType === 'duel_win' || eventType === 'slot_spin' || eventType === 'slot_win') {
+        || eventType === 'slot_spin' || eventType === 'slot_win') {
         cs.dailyProgress[eventType] = (Number(cs.dailyProgress[eventType]) || 0) + safeAmount;
         cs.weeklyProgress[eventType] = (Number(cs.weeklyProgress[eventType]) || 0) + safeAmount;
     }

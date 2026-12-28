@@ -22,7 +22,6 @@ import {
 import { leaveRoomLocal, leaveRoom, renderRoomUI } from './room.js';
 import { clearSlotAnimTimers, renderSlotRoomUI } from './games/automat.js';
 import { closeAdminModal, refreshAdminPanelIfOpen } from './admin.js';
-import { startDuelListeners, stopDuelListeners } from './duels.js';
 import { initPresenceListeners, sweepStaleSeatsInAllRooms } from './presence.js';
 import { checkAndNotifyNewChallenges, resetChallengeNotifications } from './challenges.js';
 
@@ -34,7 +33,6 @@ function stopFirestoreListeners() {
     if (state.unsubscribeUsers) { state.unsubscribeUsers(); state.unsubscribeUsers = null; }
     if (state.unsubscribeRooms) { state.unsubscribeRooms(); state.unsubscribeRooms = null; }
     if (state.unsubscribeAdmins) { state.unsubscribeAdmins(); state.unsubscribeAdmins = null; }
-    stopDuelListeners();
 }
 
 function closeTransientModals() {
@@ -44,7 +42,6 @@ function closeTransientModals() {
     document.getElementById('profile-modal')?.classList.add('hidden');
     document.getElementById('shop-modal')?.classList.add('hidden');
     document.getElementById('challenges-modal')?.classList.add('hidden');
-    document.getElementById('duel-challenge-modal')?.classList.add('hidden');
 }
 
 export function switchAuthTab(tab) {
@@ -212,7 +209,6 @@ export async function handleSignedInUser(fbUser) {
         startRealtimeListeners();
         startMidnightCountdown();
         initPresenceListeners();
-        startDuelListeners();
     } catch (err) {
         if (myGen !== authSessionGen) return;
         console.error('Chyba načtení profilu:', err);
@@ -380,7 +376,7 @@ export function startRealtimeListeners() {
         snapshot.forEach(docSnap => {
             const room = { ...docSnap.data(), id: docSnap.id };
             allRooms[docSnap.id] = room;
-            // Privátní duelové stoly nepatří do lobby mřížky pevných stolů
+            // Privátní stoly nepatří do lobby mřížky pevných stolů
             if (!room.isPrivate) {
                 state.fixedTablesMap[docSnap.id] = room;
             }
