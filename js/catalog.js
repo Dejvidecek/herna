@@ -227,14 +227,17 @@ export function resolveUserCustomization(userProfile) {
 }
 
 /** Vybavený skin kostek pro danou hru (kostky / machacek). */
+export function getUserEquippedDiceSkin(userProfile, gameType = 'kostky') {
+    const resolved = resolveUserCustomization(userProfile);
+    const skin = resolved?.games?.[gameType]?.diceSkin;
+    return skin || DEFAULT_CUSTOMIZATION.games?.[gameType]?.diceSkin || 'dice_classic';
+}
+
+/** Emoji aktuálně vybaveného avataru. */
 export function getEquippedAvatarEmoji(userProfile) {
     const resolved = resolveUserCustomization(userProfile);
     const item = SHOP_ITEM_MAP[resolved.avatar];
     return item?.emoji || userProfile?.avatar || '😎';
-}
-    const resolved = resolveUserCustomization(userProfile);
-    const skin = resolved?.games?.[gameType]?.diceSkin;
-    return skin || DEFAULT_CUSTOMIZATION.games?.[gameType]?.diceSkin || 'dice_classic';
 }
 
 export function getNameplateStyles(customization) {
