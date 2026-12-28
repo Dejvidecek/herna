@@ -32,7 +32,10 @@ import {
     renderAdminUsersList,
     openAdminResetModal,
     adminClearChat,
-    closeAdminActionModal
+    closeAdminActionModal,
+    closeAdminChallengeEditorModal,
+    handleAdminChallengeEditorSubmit,
+    closeAdminPlayerCosmeticsModal
 } from './admin.js';
 import { openShopModal, closeShopModal, renderProfileCustomizationFolders } from './shop.js';
 import { getEquippedAvatarEmoji } from './catalog.js';
@@ -354,8 +357,27 @@ function initUIEvents() {
     });
     document.getElementById('admin-tab-users-btn')?.addEventListener('click', () => switchAdminTab('users'));
     document.getElementById('admin-tab-tables-btn')?.addEventListener('click', () => switchAdminTab('tables'));
+    document.getElementById('admin-tab-challenges-btn')?.addEventListener('click', () => switchAdminTab('challenges'));
+    document.getElementById('admin-tab-cosmetics-btn')?.addEventListener('click', () => switchAdminTab('cosmetics'));
     document.getElementById('admin-user-search')?.addEventListener('input', () => renderAdminUsersList());
     document.getElementById('admin-user-filter')?.addEventListener('change', () => renderAdminUsersList());
+
+    // Admin editor výzvy
+    document.getElementById('close-admin-challenge-editor-modal')?.addEventListener('click', () => closeAdminChallengeEditorModal());
+    document.getElementById('cancel-admin-challenge-editor-btn')?.addEventListener('click', () => closeAdminChallengeEditorModal());
+    document.getElementById('admin-challenge-editor-modal')?.addEventListener('click', (e) => {
+        if (e.target.id === 'admin-challenge-editor-modal') closeAdminChallengeEditorModal();
+    });
+    document.getElementById('admin-challenge-editor-form')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        handleAdminChallengeEditorSubmit();
+    });
+
+    // Admin cosmetics hráče
+    document.getElementById('close-admin-player-cosmetics-modal')?.addEventListener('click', () => closeAdminPlayerCosmeticsModal());
+    document.getElementById('admin-player-cosmetics-modal')?.addEventListener('click', (e) => {
+        if (e.target.id === 'admin-player-cosmetics-modal') closeAdminPlayerCosmeticsModal();
+    });
 
     // Admin Action Modal (potvrzení / vstupy)
     document.getElementById('close-admin-action-modal')?.addEventListener('click', () => closeAdminActionModal());
@@ -390,6 +412,10 @@ function initUIEvents() {
         if (e.key !== 'Escape') return;
         if (document.getElementById('admin-action-modal')?.classList.contains('hidden') === false) {
             closeAdminActionModal();
+        } else if (document.getElementById('admin-challenge-editor-modal')?.classList.contains('hidden') === false) {
+            closeAdminChallengeEditorModal();
+        } else if (document.getElementById('admin-player-cosmetics-modal')?.classList.contains('hidden') === false) {
+            closeAdminPlayerCosmeticsModal();
         } else if (document.getElementById('challenges-modal')?.classList.contains('hidden') === false) {
             closeChallengesModal();
         } else if (document.getElementById('shop-modal')?.classList.contains('hidden') === false) {

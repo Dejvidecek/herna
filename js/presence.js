@@ -281,7 +281,7 @@ async function evictStaleTableSeat(roomId, targetUid, expectedBeat, nickname) {
 
 // Zkontroluje, jestli u stolu/automatu nesedí hráč, který už neposílá heartbeat
 export function sweepStaleSeatsInRoom(room) {
-    if (!room || !room.id || !state.currentUser) return;
+    if (!room || !room.id || room.isConfig || !state.currentUser) return;
     const myUid = state.currentUser.uid;
     const players = Array.isArray(room.players) ? room.players : [];
     const timeoutMs = getStaleTimeoutMs(room.id);

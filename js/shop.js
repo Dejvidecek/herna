@@ -48,7 +48,7 @@ function getUserInventorySet(userProfile) {
     return new Set(list.filter(id => typeof id === 'string'));
 }
 
-function renderItemPreview(item, userProfile) {
+export function renderItemPreview(item, userProfile) {
     const nick = escapeHtml(userProfile?.nickname || 'Hráč');
     const avatar = escapeHtml(getEquippedAvatarEmoji(userProfile));
 

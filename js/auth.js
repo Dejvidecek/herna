@@ -39,6 +39,8 @@ function closeTransientModals() {
     closeAdminModal();
     state.pendingAdminConfirmHandler = null;
     document.getElementById('admin-action-modal')?.classList.add('hidden');
+    document.getElementById('admin-challenge-editor-modal')?.classList.add('hidden');
+    document.getElementById('admin-player-cosmetics-modal')?.classList.add('hidden');
     document.getElementById('profile-modal')?.classList.add('hidden');
     document.getElementById('shop-modal')?.classList.add('hidden');
     document.getElementById('challenges-modal')?.classList.add('hidden');
@@ -237,6 +239,7 @@ export function showAuthScreen() {
     state.adminUids = new Set();
     state.allUsersMap = {};
     state.fixedTablesMap = {};
+    state.challengeConfig = null;
     state.currentRoomId = null;
     state.currentRoomData = null;
 
@@ -372,17 +375,29 @@ export function startRealtimeListeners() {
         if (isLoggingOut || myGen !== authSessionGen) return;
 
         state.fixedTablesMap = {};
+        let nextChallengeConfig = null;
         const allRooms = {};
         snapshot.forEach(docSnap => {
             const room = { ...docSnap.data(), id: docSnap.id };
+            if (docSnap.id === 'config_challenges' || room.isConfig) {
+                if (docSnap.id === 'config_challenges') {
+                    nextChallengeConfig = room;
+                }
+                return;
+            }
             allRooms[docSnap.id] = room;
             // Privátní stoly nepatří do lobby mřížky pevných stolů
             if (!room.isPrivate) {
                 state.fixedTablesMap[docSnap.id] = room;
             }
         });
+        state.challengeConfig = nextChallengeConfig;
         sweepStaleSeatsInAllRooms(allRooms);
         renderFixedTables();
+        if (document.getElementById('challenges-modal')?.classList.contains('hidden') === false
+            && typeof window.renderChallengesModal === 'function') {
+            window.renderChallengesModal();
+        }
         refreshAdminPanelIfOpen();
     }, (err) => console.error('Chyba listeneru stolů:', err));
 

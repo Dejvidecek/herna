@@ -3,6 +3,8 @@ import {
     db,
     runTransaction,
     sendPasswordResetEmail,
+    setDoc,
+    deleteDoc,
     roomDoc,
     userDoc,
     readRoom,
@@ -17,9 +19,30 @@ import {
 } from './state.js';
 import { escapeHtml, showToast } from './utils.js';
 import { removePlayerFromTableById } from './room.js';
+import {
+    SHOP_ITEMS,
+    SHOP_ITEM_MAP,
+    SHOP_CATEGORIES,
+    RARITY_META,
+    CHALLENGES_DAILY,
+    CHALLENGES_WEEKLY,
+    DEFAULT_CUSTOMIZATION
+} from './catalog.js';
+import {
+    CHALLENGE_METRICS,
+    CHALLENGE_METRIC_MAP,
+    getChallengeConfigSnapshot,
+    getMergedChallengeCatalog,
+    getActiveChallenges
+} from './challenges.js';
+import { renderItemPreview } from './shop.js';
 
 const chatDeleteTargets = new Map();
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+let adminCosmeticsTargetUid = '';
+let adminCosmeticsCategory = 'all';
+let adminCosmeticsSearchQuery = '';
+let adminPlayerCosmeticsUid = null;
 
 function usesPokerBets(gameType) {
     return gameType === 'kostky' || gameType === 'machacek';
@@ -39,34 +62,62 @@ export function closeAdminModal() {
 }
 
 export function switchAdminTab(tab) {
-    state.adminActiveTab = tab === 'tables' ? 'tables' : 'users';
-    const usersBtn = document.getElementById('admin-tab-users-btn');
-    const tablesBtn = document.getElementById('admin-tab-tables-btn');
-    const usersPanel = document.getElementById('admin-panel-users');
-    const tablesPanel = document.getElementById('admin-panel-tables');
+    const allowed = new Set(['users', 'tables', 'challenges', 'cosmetics']);
+    state.adminActiveTab = allowed.has(tab) ? tab : 'users';
+
+    const tabs = [
+        { key: 'users', btnId: 'admin-tab-users-btn', panelId: 'admin-panel-users' },
+        { key: 'tables', btnId: 'admin-tab-tables-btn', panelId: 'admin-panel-tables' },
+        { key: 'challenges', btnId: 'admin-tab-challenges-btn', panelId: 'admin-panel-challenges' },
+        { key: 'cosmetics', btnId: 'admin-tab-cosmetics-btn', panelId: 'admin-panel-cosmetics' }
+    ];
+
+    for (const t of tabs) {
+        const btn = document.getElementById(t.btnId);
+        const panel = document.getElementById(t.panelId);
+        const isActive = state.adminActiveTab === t.key;
+        if (btn) {
+            btn.className = isActive
+                ? 'px-3.5 sm:px-4 py-2.5 text-xs sm:text-sm font-bold border-b-2 border-violet-400 text-violet-300 transition whitespace-nowrap'
+                : 'px-3.5 sm:px-4 py-2.5 text-xs sm:text-sm font-bold border-b-2 border-transparent text-slate-400 hover:text-white transition whitespace-nowrap';
+        }
+        panel?.classList.toggle('hidden', !isActive);
+    }
 
     if (state.adminActiveTab === 'users') {
-        if (usersBtn) usersBtn.className = 'px-4 py-2.5 text-sm font-bold border-b-2 border-violet-400 text-violet-300 transition';
-        if (tablesBtn) tablesBtn.className = 'px-4 py-2.5 text-sm font-bold border-b-2 border-transparent text-slate-400 hover:text-white transition';
-        usersPanel?.classList.remove('hidden');
-        tablesPanel?.classList.add('hidden');
         renderAdminUsersList();
-    } else {
-        if (tablesBtn) tablesBtn.className = 'px-4 py-2.5 text-sm font-bold border-b-2 border-violet-400 text-violet-300 transition';
-        if (usersBtn) usersBtn.className = 'px-4 py-2.5 text-sm font-bold border-b-2 border-transparent text-slate-400 hover:text-white transition';
-        tablesPanel?.classList.remove('hidden');
-        usersPanel?.classList.add('hidden');
+    } else if (state.adminActiveTab === 'tables') {
         renderAdminTablesList();
+    } else if (state.adminActiveTab === 'challenges') {
+        renderAdminChallengesTab();
+    } else if (state.adminActiveTab === 'cosmetics') {
+        renderAdminCosmeticsTab();
     }
 }
 
 export function refreshAdminPanelIfOpen() {
     const modal = document.getElementById('admin-modal');
-    if (!modal || modal.classList.contains('hidden') || !state.isAdmin) return;
-    if (state.adminActiveTab === 'tables') {
-        renderAdminTablesList();
-    } else {
-        renderAdminUsersList();
+    if (modal && !modal.classList.contains('hidden') && state.isAdmin) {
+        if (state.adminActiveTab === 'tables') {
+            renderAdminTablesList();
+        } else if (state.adminActiveTab === 'challenges') {
+            renderAdminChallengesTab();
+        } else if (state.adminActiveTab === 'cosmetics') {
+            // Pokud admin zrovna píše do hledání, přerenderujeme jen mřížku
+            const activeEl = document.activeElement;
+            if (activeEl && activeEl.id === 'admin-cosmetics-search') {
+                renderAdminCosmeticsGrid();
+            } else {
+                renderAdminCosmeticsTab();
+            }
+        } else {
+            renderAdminUsersList();
+        }
+    }
+
+    const playerModal = document.getElementById('admin-player-cosmetics-modal');
+    if (playerModal && !playerModal.classList.contains('hidden') && state.isAdmin && adminPlayerCosmeticsUid) {
+        renderAdminPlayerCosmeticsModal(adminPlayerCosmeticsUid);
     }
 }
 
@@ -177,6 +228,8 @@ function bindAdminUsersEvents(list) {
             openAdminEditEmailModal(uid);
         } else if (action === 'reset-password') {
             openAdminResetPasswordModal(uid);
+        } else if (action === 'manage-cosmetics') {
+            openAdminPlayerCosmeticsModal(uid);
         } else if (action === 'copy-uid') {
             adminCopyUid(uid);
         } else if (action === 'kick') {
@@ -270,6 +323,9 @@ export function renderAdminUsersList() {
         const credits = Number(u.credits) || 0;
         const wins = Number(u.wins) || 0;
         const gamesPlayed = Number(u.gamesPlayed) || 0;
+        const ownedCosmeticsCount = Array.isArray(u.inventory)
+            ? new Set(u.inventory.filter(id => typeof id === 'string')).size
+            : 0;
 
         return `
             <div data-user-card class="bg-slate-950/80 border ${u.banned ? 'border-rose-700/70' : 'border-slate-800'} rounded-2xl p-4 space-y-3">
@@ -336,6 +392,10 @@ export function renderAdminUsersList() {
                         <button type="button" data-admin-action="reset-password" data-uid="${safeUid}"
                             class="px-2.5 py-1.5 rounded-lg bg-violet-950/80 hover:bg-violet-900 border border-violet-600/50 text-violet-200 text-xs font-semibold transition">
                             🔑 Reset hesla
+                        </button>
+                        <button type="button" data-admin-action="manage-cosmetics" data-uid="${safeUid}"
+                            class="px-2.5 py-1.5 rounded-lg bg-amber-950/80 hover:bg-amber-900 border border-amber-500/50 text-amber-200 text-xs font-semibold transition">
+                            🎨 Cosmetics (${ownedCosmeticsCount})
                         </button>
                         ${userTables.map(t => `
                             <button type="button" data-admin-action="kick" data-table-id="${escapeHtml(t.tableId)}" data-uid="${safeUid}"
@@ -1072,3 +1132,862 @@ export async function adminDeleteChatMessage(tableId, msgIndex, expectedMsg = nu
     }
 }
 window.adminDeleteChatMessage = adminDeleteChatMessage;
+
+
+// ============================================================
+// ADMIN: SPRÁVA VÝZEV (denní / týdenní / katalog)
+// ============================================================
+
+async function persistChallengeConfig(nextCfg) {
+    const payload = {
+        isPrivate: true,
+        isConfig: true,
+        players: [],
+        spectators: [],
+        dailyIds: Array.isArray(nextCfg.dailyIds) ? nextCfg.dailyIds : [],
+        weeklyIds: Array.isArray(nextCfg.weeklyIds) ? nextCfg.weeklyIds : [],
+        catalog: (nextCfg.catalog && typeof nextCfg.catalog === 'object') ? nextCfg.catalog : {},
+        deletedCatalogIds: Array.isArray(nextCfg.deletedCatalogIds) ? nextCfg.deletedCatalogIds : [],
+        updatedAt: Date.now()
+    };
+    await setDoc(roomDoc('config_challenges'), payload);
+    state.challengeConfig = { ...payload, id: 'config_challenges' };
+    if (document.getElementById('challenges-modal')?.classList.contains('hidden') === false
+        && typeof window.renderChallengesModal === 'function') {
+        window.renderChallengesModal();
+    }
+    if (state.adminActiveTab === 'challenges') {
+        renderAdminChallengesTab();
+    }
+}
+
+function buildMutableChallengeConfig() {
+    const snap = getChallengeConfigSnapshot();
+    const catalog = {};
+    for (const [k, v] of Object.entries(snap.catalog || {})) {
+        catalog[k] = { ...v };
+    }
+    return {
+        dailyIds: [...snap.dailyIds],
+        weeklyIds: [...snap.weeklyIds],
+        catalog,
+        deletedCatalogIds: [...snap.deletedCatalogIds]
+    };
+}
+
+function bindAdminChallengesEvents(container) {
+    if (container.dataset.adminChallengesBound === '1') return;
+    container.dataset.adminChallengesBound = '1';
+
+    container.addEventListener('click', async (e) => {
+        const btn = e.target.closest('button[data-ch-action]');
+        if (!btn || !container.contains(btn) || !state.isAdmin) return;
+
+        const action = btn.dataset.chAction;
+        const period = btn.dataset.period === 'weekly' ? 'weekly' : 'daily';
+        const chId = btn.dataset.chId || '';
+
+        if (action === 'new-challenge') {
+            openAdminChallengeEditorModal(null);
+        } else if (action === 'edit-challenge') {
+            openAdminChallengeEditorModal(chId);
+        } else if (action === 'reset-defaults') {
+            openAdminActionModal({
+                title: '↺ Obnovit výchozí výzvy',
+                desc: 'Vrátí denní, týdenní výzvy i celý katalog zpět do výchozího nastavení klubu. Vlastní přidané výzvy budou odstraněny.',
+                confirmText: 'Obnovit výchozí',
+                confirmClass: 'bg-amber-600 hover:bg-amber-500 text-white',
+                onConfirm: async () => {
+                    if (!state.isAdmin) return true;
+                    await deleteDoc(roomDoc('config_challenges'));
+                    state.challengeConfig = null;
+                    renderAdminChallengesTab();
+                    if (typeof window.renderChallengesModal === 'function') window.renderChallengesModal();
+                    showToast('Výzvy byly obnoveny na výchozí hodnoty.', 'success');
+                    return true;
+                }
+            });
+        } else if (action === 'remove-active') {
+            await adminRemoveActiveChallenge(period, chId);
+        } else if (action === 'add-active') {
+            let targetId = chId;
+            if (!targetId) {
+                const select = container.querySelector(`select[data-add-select="${period}"]`);
+                targetId = select?.value || '';
+            }
+            if (targetId) {
+                await adminAddActiveChallenge(period, targetId);
+            }
+        } else if (action === 'swap-active') {
+            const card = btn.closest('[data-active-ch-card]');
+            const select = card?.querySelector('select[data-swap-select]');
+            const replacementId = select?.value || '';
+            if (replacementId) {
+                await adminSwapActiveChallenge(period, chId, replacementId);
+            }
+        } else if (action === 'delete-catalog') {
+            const def = getMergedChallengeCatalog().find(c => c.id === chId);
+            openAdminActionModal({
+                title: `🗑️ Smazat výzvu „${def?.title || chId}"`,
+                desc: 'Tato výzva bude odstraněna z katalogu i ze všech aktivních denních a týdenních seznamů.',
+                confirmText: 'Smazat výzvu',
+                confirmClass: 'bg-rose-600 hover:bg-rose-500 text-white',
+                onConfirm: async () => {
+                    if (!state.isAdmin) return true;
+                    await adminDeleteCatalogChallenge(chId);
+                    return true;
+                }
+            });
+        }
+    });
+}
+
+async function adminAddActiveChallenge(period, chId) {
+    try {
+        const cfg = buildMutableChallengeConfig();
+        const listKey = period === 'weekly' ? 'weeklyIds' : 'dailyIds';
+        if (cfg[listKey].includes(chId)) {
+            showToast('Tato výzva už je v tomto seznamu aktivní.', 'info');
+            return;
+        }
+        cfg[listKey].push(chId);
+        await persistChallengeConfig(cfg);
+        showToast(`Výzva přidána do ${period === 'weekly' ? 'týdenních' : 'denních'} výzev.`, 'success');
+    } catch (err) {
+        console.error('Chyba přidání aktivní výzvy:', err);
+        showToast('Nepodařilo se přidat výzvu.', 'error');
+    }
+}
+
+async function adminRemoveActiveChallenge(period, chId) {
+    try {
+        const cfg = buildMutableChallengeConfig();
+        const listKey = period === 'weekly' ? 'weeklyIds' : 'dailyIds';
+        cfg[listKey] = cfg[listKey].filter(id => id !== chId);
+        await persistChallengeConfig(cfg);
+        showToast(`Výzva odebrána z ${period === 'weekly' ? 'týdenních' : 'denních'} výzev.`, 'info');
+    } catch (err) {
+        console.error('Chyba odebrání aktivní výzvy:', err);
+        showToast('Nepodařilo se odebrat výzvu.', 'error');
+    }
+}
+
+async function adminSwapActiveChallenge(period, oldId, newId) {
+    if (!oldId || !newId || oldId === newId) return;
+    try {
+        const cfg = buildMutableChallengeConfig();
+        const listKey = period === 'weekly' ? 'weeklyIds' : 'dailyIds';
+        if (cfg[listKey].includes(newId)) {
+            showToast('Vybraná náhradní výzva už je v tomto seznamu aktivní.', 'info');
+            return;
+        }
+        const idx = cfg[listKey].indexOf(oldId);
+        if (idx === -1) return;
+        cfg[listKey][idx] = newId;
+        await persistChallengeConfig(cfg);
+        showToast('Výzva byla nahrazena.', 'success');
+    } catch (err) {
+        console.error('Chyba nahrazení výzvy:', err);
+        showToast('Nepodařilo se vyměnit výzvu.', 'error');
+    }
+}
+
+async function adminDeleteCatalogChallenge(chId) {
+    try {
+        const cfg = buildMutableChallengeConfig();
+        cfg.dailyIds = cfg.dailyIds.filter(id => id !== chId);
+        cfg.weeklyIds = cfg.weeklyIds.filter(id => id !== chId);
+        delete cfg.catalog[chId];
+        if (!cfg.deletedCatalogIds.includes(chId)) {
+            cfg.deletedCatalogIds.push(chId);
+        }
+        await persistChallengeConfig(cfg);
+        showToast('Výzva byla smazána.', 'info');
+    } catch (err) {
+        console.error('Chyba smazání výzvy:', err);
+        showToast('Nepodařilo se smazat výzvu.', 'error');
+    }
+}
+
+function renderActiveChallengeSection(period, activeList, fullCatalog) {
+    const isWeekly = period === 'weekly';
+    const heading = isWeekly ? '📆 Týdenní aktivní výzvy' : '📅 Dnešní aktivní výzvy';
+    const accentBorder = isWeekly ? 'border-sky-500/35' : 'border-amber-500/35';
+    const badgeCls = isWeekly
+        ? 'bg-sky-900/60 border-sky-500/40 text-sky-200'
+        : 'bg-amber-900/60 border-amber-500/40 text-amber-200';
+    const activeSet = new Set(activeList.map(c => c.id));
+    const availableToAdd = fullCatalog.filter(c => !activeSet.has(c.id));
+
+    const cardsHtml = activeList.length === 0
+        ? `<p class="text-xs text-slate-500 italic py-4 text-center bg-slate-900/40 rounded-xl border border-slate-800">Žádné aktivní výzvy.</p>`
+        : activeList.map(ch => {
+            const safeId = escapeHtml(ch.id);
+            const swapOptions = fullCatalog
+                .filter(opt => opt.id !== ch.id && !activeSet.has(opt.id))
+                .map(opt => `<option value="${escapeHtml(opt.id)}">${escapeHtml(opt.icon)} ${escapeHtml(opt.title)} (+${opt.reward} 🪙)</option>`)
+                .join('');
+            const metricLabel = CHALLENGE_METRIC_MAP[ch.metric] || ch.metric;
+            return `
+                <div data-active-ch-card class="bg-slate-950/90 border ${accentBorder} rounded-2xl p-3.5 space-y-2.5">
+                    <div class="flex flex-wrap items-start justify-between gap-2">
+                        <div class="flex items-start gap-2.5 min-w-0 flex-1">
+                            <span class="text-2xl leading-none shrink-0 mt-0.5">${escapeHtml(ch.icon)}</span>
+                            <div class="min-w-0">
+                                <div class="flex items-center gap-2 flex-wrap">
+                                    <h5 class="text-sm font-extrabold text-white">${escapeHtml(ch.title)}</h5>
+                                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeCls}">Cíl: ${ch.target}</span>
+                                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-950/80 border border-amber-500/40 text-amber-300">+${ch.reward} 🪙</span>
+                                </div>
+                                <p class="text-xs text-slate-400 mt-0.5">${escapeHtml(ch.desc || '')}</p>
+                                <p class="text-[10px] text-slate-500 mt-0.5">Metrika: <span class="text-slate-300">${escapeHtml(metricLabel)}</span></p>
+                            </div>
+                        </div>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                            <button type="button" data-ch-action="edit-challenge" data-ch-id="${safeId}"
+                                class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition">
+                                ✏️ Upravit
+                            </button>
+                            <button type="button" data-ch-action="remove-active" data-period="${period}" data-ch-id="${safeId}"
+                                class="px-2.5 py-1.5 rounded-lg bg-rose-950/80 hover:bg-rose-900 border border-rose-700/50 text-rose-200 text-xs font-semibold transition">
+                                🗑️ Odebrat
+                            </button>
+                        </div>
+                    </div>
+                    ${swapOptions ? `
+                        <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-800/80">
+                            <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Vyměnit za:</span>
+                            <select data-swap-select class="flex-1 min-w-[180px] px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white focus:outline-none focus:border-violet-400">
+                                ${swapOptions}
+                            </select>
+                            <button type="button" data-ch-action="swap-active" data-period="${period}" data-ch-id="${safeId}"
+                                class="px-3 py-1.5 rounded-lg bg-violet-600/90 hover:bg-violet-500 text-white text-xs font-bold transition">
+                                🔁 Nahradit
+                            </button>
+                        </div>
+                    ` : ''}
+                </div>
+            `;
+        }).join('');
+
+    const addBarHtml = availableToAdd.length > 0
+        ? `
+            <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-800">
+                <select data-add-select="${period}" class="flex-1 min-w-[200px] px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-emerald-400">
+                    ${availableToAdd.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.icon)} ${escapeHtml(c.title)} (cíl ${c.target}, +${c.reward} 🪙)</option>`).join('')}
+                </select>
+                <button type="button" data-ch-action="add-active" data-period="${period}"
+                    class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition">
+                    + Přidat do ${isWeekly ? 'týdenních' : 'denních'}
+                </button>
+            </div>
+        `
+        : `<p class="text-[11px] text-slate-500 italic pt-1">Všechny výzvy z katalogu už jsou v tomto seznamu aktivní.</p>`;
+
+    return `
+        <section class="bg-slate-900/70 border border-slate-800 rounded-2xl p-4 space-y-3">
+            <div class="flex items-center justify-between gap-2">
+                <h4 class="text-sm sm:text-base font-extrabold text-white">${heading} (${activeList.length})</h4>
+            </div>
+            <div class="space-y-2.5">${cardsHtml}</div>
+            ${addBarHtml}
+        </section>
+    `;
+}
+
+export function renderAdminChallengesTab() {
+    const container = document.getElementById('admin-challenges-content');
+    if (!container || !state.isAdmin) return;
+    bindAdminChallengesEvents(container);
+
+    const catalog = getMergedChallengeCatalog();
+    const dailyActive = getActiveChallenges('daily');
+    const weeklyActive = getActiveChallenges('weekly');
+    const dailySet = new Set(dailyActive.map(c => c.id));
+    const weeklySet = new Set(weeklyActive.map(c => c.id));
+
+    const catalogCardsHtml = catalog.length === 0
+        ? '<p class="text-sm text-slate-500 text-center py-6">Katalog je prázdný.</p>'
+        : catalog.map(ch => {
+            const safeId = escapeHtml(ch.id);
+            const inDaily = dailySet.has(ch.id);
+            const inWeekly = weeklySet.has(ch.id);
+            const metricLabel = CHALLENGE_METRIC_MAP[ch.metric] || ch.metric;
+            return `
+                <div class="bg-slate-950/85 border border-slate-800 rounded-2xl p-3.5 flex flex-col justify-between gap-3">
+                    <div class="space-y-1.5">
+                        <div class="flex items-start justify-between gap-2">
+                            <div class="flex items-center gap-2 min-w-0">
+                                <span class="text-2xl shrink-0">${escapeHtml(ch.icon)}</span>
+                                <h5 class="text-sm font-extrabold text-white truncate">${escapeHtml(ch.title)}</h5>
+                            </div>
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-950/80 border border-amber-500/40 text-amber-300 shrink-0">+${ch.reward} 🪙</span>
+                        </div>
+                        <p class="text-xs text-slate-400 leading-snug">${escapeHtml(ch.desc || '')}</p>
+                        <div class="flex flex-wrap items-center gap-1.5 pt-0.5 text-[10px]">
+                            <span class="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300">Cíl: ${ch.target}</span>
+                            <span class="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-400 truncate">${escapeHtml(metricLabel)}</span>
+                            ${inDaily ? '<span class="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-200 font-bold">Denní</span>' : ''}
+                            ${inWeekly ? '<span class="px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-500/40 text-sky-200 font-bold">Týdenní</span>' : ''}
+                            ${!inDaily && !inWeekly ? '<span class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-500">Neaktivní</span>' : ''}
+                        </div>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-800/80">
+                        ${!inDaily ? `<button type="button" data-ch-action="add-active" data-period="daily" data-ch-id="${safeId}" class="px-2 py-1 rounded-lg bg-amber-900/60 hover:bg-amber-800 border border-amber-500/40 text-amber-100 text-[11px] font-bold transition">+ Denní</button>` : ''}
+                        ${!inWeekly ? `<button type="button" data-ch-action="add-active" data-period="weekly" data-ch-id="${safeId}" class="px-2 py-1 rounded-lg bg-sky-900/60 hover:bg-sky-800 border border-sky-500/40 text-sky-100 text-[11px] font-bold transition">+ Týdenní</button>` : ''}
+                        <button type="button" data-ch-action="edit-challenge" data-ch-id="${safeId}" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold transition">✏️ Upravit</button>
+                        <button type="button" data-ch-action="delete-catalog" data-ch-id="${safeId}" class="px-2 py-1 rounded-lg bg-rose-950/70 hover:bg-rose-900 border border-rose-700/50 text-rose-200 text-[11px] font-semibold transition ml-auto">🗑️</button>
+                    </div>
+                </div>
+            `;
+        }).join('');
+
+    container.innerHTML = `
+        <div class="flex flex-wrap items-center justify-between gap-3 bg-slate-950/80 border border-slate-800 rounded-2xl p-4">
+            <div>
+                <h4 class="text-base font-extrabold text-white">Správa denních, týdenních a katalogových výzev</h4>
+                <p class="text-xs text-slate-400">Změny se okamžitě projeví všem hráčům v okně Výzvy.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+                <button type="button" data-ch-action="reset-defaults"
+                    class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold transition">
+                    ↺ Obnovit výchozí
+                </button>
+                <button type="button" data-ch-action="new-challenge"
+                    class="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-extrabold transition shadow-lg">
+                    + Nová vlastní výzva
+                </button>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            ${renderActiveChallengeSection('daily', dailyActive, catalog)}
+            ${renderActiveChallengeSection('weekly', weeklyActive, catalog)}
+        </div>
+
+        <section class="bg-slate-900/70 border border-slate-800 rounded-2xl p-4 space-y-3">
+            <h4 class="text-sm sm:text-base font-extrabold text-white">📚 Všechny možné výzvy — katalog (${catalog.length})</h4>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">${catalogCardsHtml}</div>
+        </section>
+    `;
+}
+
+export function openAdminChallengeEditorModal(challengeId = null) {
+    if (!state.isAdmin) return;
+    const modal = document.getElementById('admin-challenge-editor-modal');
+    if (!modal) return;
+
+    const metricSelect = document.getElementById('admin-ch-metric');
+    if (metricSelect) {
+        metricSelect.innerHTML = CHALLENGE_METRICS
+            .map(m => `<option value="${escapeHtml(m.key)}">${escapeHtml(m.label)}</option>`)
+            .join('');
+    }
+
+    const existing = challengeId ? getMergedChallengeCatalog().find(c => c.id === challengeId) : null;
+    const titleEl = document.getElementById('admin-challenge-editor-title');
+    const idEl = document.getElementById('admin-ch-id');
+    const iconEl = document.getElementById('admin-ch-icon');
+    const nameEl = document.getElementById('admin-ch-title');
+    const descEl = document.getElementById('admin-ch-desc');
+    const targetEl = document.getElementById('admin-ch-target');
+    const rewardEl = document.getElementById('admin-ch-reward');
+    const dailyCb = document.getElementById('admin-ch-assign-daily');
+    const weeklyCb = document.getElementById('admin-ch-assign-weekly');
+    const assignWrap = document.getElementById('admin-ch-assign-wrap');
+
+    const cfg = getChallengeConfigSnapshot();
+    if (existing) {
+        if (titleEl) titleEl.textContent = `✏️ Upravit výzvu: ${existing.title}`;
+        if (idEl) idEl.value = existing.id;
+        if (iconEl) iconEl.value = existing.icon || '🎯';
+        if (nameEl) nameEl.value = existing.title || '';
+        if (descEl) descEl.value = existing.desc || '';
+        if (metricSelect) metricSelect.value = existing.metric || 'play_game';
+        if (targetEl) targetEl.value = String(existing.target || 1);
+        if (rewardEl) rewardEl.value = String(existing.reward || 0);
+        if (dailyCb) dailyCb.checked = cfg.dailyIds.includes(existing.id);
+        if (weeklyCb) weeklyCb.checked = cfg.weeklyIds.includes(existing.id);
+        assignWrap?.classList.remove('hidden');
+    } else {
+        if (titleEl) titleEl.textContent = '🎯 Nová vlastní výzva';
+        if (idEl) idEl.value = '';
+        if (iconEl) iconEl.value = '🎯';
+        if (nameEl) nameEl.value = '';
+        if (descEl) descEl.value = '';
+        if (metricSelect) metricSelect.value = 'play_game';
+        if (targetEl) targetEl.value = '3';
+        if (rewardEl) rewardEl.value = '25';
+        if (dailyCb) dailyCb.checked = true;
+        if (weeklyCb) weeklyCb.checked = false;
+        assignWrap?.classList.remove('hidden');
+    }
+
+    modal.classList.remove('hidden');
+}
+
+export function closeAdminChallengeEditorModal() {
+    document.getElementById('admin-challenge-editor-modal')?.classList.add('hidden');
+}
+
+export async function handleAdminChallengeEditorSubmit() {
+    if (!state.isAdmin) return;
+    const rawId = (document.getElementById('admin-ch-id')?.value || '').trim();
+    const icon = (document.getElementById('admin-ch-icon')?.value || '🎯').trim().slice(0, 8) || '🎯';
+    const title = (document.getElementById('admin-ch-title')?.value || '').trim().slice(0, 60);
+    const desc = (document.getElementById('admin-ch-desc')?.value || '').trim().slice(0, 180);
+    const metric = document.getElementById('admin-ch-metric')?.value || 'play_game';
+    const target = Math.max(1, Math.floor(Number(document.getElementById('admin-ch-target')?.value) || 1));
+    const reward = Math.max(0, Math.floor(Number(document.getElementById('admin-ch-reward')?.value) || 0));
+    const assignDaily = Boolean(document.getElementById('admin-ch-assign-daily')?.checked);
+    const assignWeekly = Boolean(document.getElementById('admin-ch-assign-weekly')?.checked);
+
+    if (!title) {
+        showToast('Zadej název výzvy.', 'error');
+        return;
+    }
+
+    const id = rawId || `custom_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const saveBtn = document.getElementById('save-admin-challenge-editor-btn');
+    if (saveBtn) saveBtn.disabled = true;
+
+    try {
+        const cfg = buildMutableChallengeConfig();
+        const existingDef = cfg.catalog[id] || [...CHALLENGES_DAILY, ...CHALLENGES_WEEKLY].find(c => c.id === id);
+        cfg.catalog[id] = {
+            id,
+            period: assignDaily ? 'daily' : (assignWeekly ? 'weekly' : (existingDef?.period || 'daily')),
+            icon,
+            title,
+            desc,
+            metric,
+            target,
+            reward
+        };
+        cfg.deletedCatalogIds = cfg.deletedCatalogIds.filter(x => x !== id);
+
+        if (assignDaily && !cfg.dailyIds.includes(id)) cfg.dailyIds.push(id);
+        if (!assignDaily && cfg.dailyIds.includes(id)) cfg.dailyIds = cfg.dailyIds.filter(x => x !== id);
+        if (assignWeekly && !cfg.weeklyIds.includes(id)) cfg.weeklyIds.push(id);
+        if (!assignWeekly && cfg.weeklyIds.includes(id)) cfg.weeklyIds = cfg.weeklyIds.filter(x => x !== id);
+
+        await persistChallengeConfig(cfg);
+        closeAdminChallengeEditorModal();
+        showToast(rawId ? `Výzva „${title}" byla upravena.` : `Vytvořena nová výzva „${title}".`, 'success');
+    } catch (err) {
+        console.error('Chyba uložení výzvy:', err);
+        showToast('Nepodařilo se uložit výzvu.', 'error');
+    } finally {
+        if (saveBtn) saveBtn.disabled = false;
+    }
+}
+
+// ============================================================
+// ADMIN: COSMETICS (katalog + přidávání / mazání u hráčů)
+// ============================================================
+
+function getUserSortedListForAdmin() {
+    return Object.values(state.allUsersMap || {})
+        .filter(u => u && u.uid)
+        .sort((a, b) => String(a.nickname || '').localeCompare(String(b.nickname || ''), 'cs'));
+}
+
+function getOwnedInventorySet(user) {
+    const list = Array.isArray(user?.inventory) ? user.inventory : [];
+    return new Set(list.filter(id => typeof id === 'string'));
+}
+
+function stripItemFromCustomization(customization, itemId) {
+    const next = (customization && typeof customization === 'object')
+        ? JSON.parse(JSON.stringify(customization))
+        : {};
+    let changedAvatar = false;
+
+    if (next.avatar === itemId) {
+        next.avatar = DEFAULT_CUSTOMIZATION.avatar;
+        changedAvatar = true;
+    }
+    if (next.nameplateBg === itemId) next.nameplateBg = DEFAULT_CUSTOMIZATION.nameplateBg;
+    if (next.nameColor === itemId) next.nameColor = DEFAULT_CUSTOMIZATION.nameColor;
+    if (next.games && typeof next.games === 'object') {
+        if (next.games.kostky?.diceSkin === itemId) next.games.kostky.diceSkin = DEFAULT_CUSTOMIZATION.games.kostky.diceSkin;
+        if (next.games.machacek?.diceSkin === itemId) next.games.machacek.diceSkin = DEFAULT_CUSTOMIZATION.games.machacek.diceSkin;
+        if (next.games.karty?.cardSkin === itemId) next.games.karty.cardSkin = DEFAULT_CUSTOMIZATION.games.karty.cardSkin;
+        if (next.games.automat?.frameSkin === itemId) next.games.automat.frameSkin = DEFAULT_CUSTOMIZATION.games.automat.frameSkin;
+    }
+    return { nextCustomization: next, changedAvatar };
+}
+
+function isItemEquippedByUser(user, itemId) {
+    const c = user?.customization;
+    if (!c || typeof c !== 'object') return false;
+    return c.avatar === itemId
+        || c.nameplateBg === itemId
+        || c.nameColor === itemId
+        || c.games?.kostky?.diceSkin === itemId
+        || c.games?.machacek?.diceSkin === itemId
+        || c.games?.karty?.cardSkin === itemId
+        || c.games?.automat?.frameSkin === itemId;
+}
+
+export async function adminGrantCosmeticToUser(uid, itemId) {
+    if (!state.isAdmin || !uid || !itemId) return;
+    const item = SHOP_ITEM_MAP[itemId];
+    if (!item) {
+        showToast('Neznámá položka cosmetic.', 'error');
+        return;
+    }
+    try {
+        let playerNick = 'Hráč';
+        let alreadyOwned = false;
+        await runTransaction(db, async (tx) => {
+            const ref = userDoc(uid);
+            const snap = await tx.get(ref);
+            if (!snap.exists()) throw new Error('missing');
+            const data = snap.data();
+            playerNick = data.nickname || 'Hráč';
+            const inv = Array.isArray(data.inventory) ? [...data.inventory] : [];
+            if (inv.includes(itemId)) {
+                alreadyOwned = true;
+                return;
+            }
+            inv.push(itemId);
+            tx.update(ref, { inventory: inv });
+        });
+        if (alreadyOwned) {
+            showToast(`${playerNick} už položku „${item.name}" vlastní.`, 'info');
+        } else {
+            showToast(`Přidáno „${item.name}" hráči ${playerNick}!`, 'success');
+        }
+    } catch (err) {
+        console.error('Chyba přidání cosmetic:', err);
+        showToast('Nepodařilo se přidat cosmetic hráči.', 'error');
+    }
+}
+
+export async function adminRemoveCosmeticFromUser(uid, itemId) {
+    if (!state.isAdmin || !uid || !itemId) return;
+    const item = SHOP_ITEM_MAP[itemId];
+    const itemLabel = item?.name || itemId;
+    try {
+        let playerNick = 'Hráč';
+        await runTransaction(db, async (tx) => {
+            const ref = userDoc(uid);
+            const snap = await tx.get(ref);
+            if (!snap.exists()) throw new Error('missing');
+            const data = snap.data();
+            playerNick = data.nickname || 'Hráč';
+            const inv = Array.isArray(data.inventory) ? data.inventory.filter(id => id !== itemId) : [];
+            const { nextCustomization, changedAvatar } = stripItemFromCustomization(data.customization, itemId);
+            const updatePayload = {
+                inventory: inv,
+                customization: nextCustomization
+            };
+            if (changedAvatar) {
+                updatePayload.avatar = SHOP_ITEM_MAP[DEFAULT_CUSTOMIZATION.avatar]?.emoji || '😊';
+            }
+            tx.update(ref, updatePayload);
+        });
+        showToast(`Odebráno „${itemLabel}" hráči ${playerNick}.`, 'info');
+    } catch (err) {
+        console.error('Chyba odebrání cosmetic:', err);
+        showToast('Nepodařilo se odebrat cosmetic hráči.', 'error');
+    }
+}
+
+function bindAdminCosmeticsEvents(container) {
+    if (container.dataset.adminCosmeticsBound === '1') return;
+    container.dataset.adminCosmeticsBound = '1';
+
+    container.addEventListener('change', (e) => {
+        if (e.target.id === 'admin-cosmetics-target-user') {
+            adminCosmeticsTargetUid = e.target.value;
+            renderAdminCosmeticsGrid();
+        }
+    });
+
+    container.addEventListener('input', (e) => {
+        if (e.target.id === 'admin-cosmetics-search') {
+            adminCosmeticsSearchQuery = e.target.value;
+            renderAdminCosmeticsGrid();
+        }
+    });
+
+    container.addEventListener('click', async (e) => {
+        const catBtn = e.target.closest('button[data-cosmetics-cat]');
+        if (catBtn && container.contains(catBtn)) {
+            adminCosmeticsCategory = catBtn.dataset.cosmeticsCat || 'all';
+            renderAdminCosmeticsTab();
+            return;
+        }
+        const actionBtn = e.target.closest('button[data-cosmetics-action]');
+        if (!actionBtn || !container.contains(actionBtn) || !state.isAdmin) return;
+        const action = actionBtn.dataset.cosmeticsAction;
+        const itemId = actionBtn.dataset.itemId || '';
+        const uid = adminCosmeticsTargetUid;
+        if (!uid) {
+            showToast('Nejprve vyber hráče.', 'error');
+            return;
+        }
+        if (action === 'grant') {
+            await adminGrantCosmeticToUser(uid, itemId);
+        } else if (action === 'revoke') {
+            await adminRemoveCosmeticFromUser(uid, itemId);
+        }
+    });
+}
+
+function renderAdminCosmeticsGrid() {
+    const grid = document.getElementById('admin-cosmetics-grid');
+    if (!grid) return;
+
+    const targetUser = state.allUsersMap?.[adminCosmeticsTargetUid] || null;
+    const invSet = getOwnedInventorySet(targetUser);
+    const q = adminCosmeticsSearchQuery.trim().toLowerCase();
+
+    const filtered = SHOP_ITEMS.filter(item => {
+        if (adminCosmeticsCategory !== 'all' && item.category !== adminCosmeticsCategory) return false;
+        if (!q) return true;
+        const catLabel = SHOP_CATEGORIES[item.category]?.label || '';
+        return item.name.toLowerCase().includes(q)
+            || (item.desc || '').toLowerCase().includes(q)
+            || item.id.toLowerCase().includes(q)
+            || catLabel.toLowerCase().includes(q);
+    });
+
+    if (filtered.length === 0) {
+        grid.innerHTML = '<p class="col-span-full text-sm text-slate-500 text-center py-8 bg-slate-950/60 border border-slate-800 rounded-2xl">Žádné cosmetics neodpovídají filtru.</p>';
+        return;
+    }
+
+    const previewUser = targetUser || state.userProfile || { nickname: 'Hráč', avatar: '😊' };
+
+    grid.innerHTML = filtered.map(item => {
+        const rarity = RARITY_META[item.rarity] || RARITY_META.common;
+        const cat = SHOP_CATEGORIES[item.category];
+        const isFree = item.price === 0;
+        const owned = isFree || invSet.has(item.id);
+        const safeId = escapeHtml(item.id);
+
+        let actionHtml;
+        if (isFree) {
+            actionHtml = `<span class="text-[11px] font-bold text-slate-400">Výchozí (zdarma)</span>`;
+        } else if (!targetUser) {
+            actionHtml = `<span class="text-[11px] text-slate-500">Vyber hráče</span>`;
+        } else if (owned) {
+            actionHtml = `
+                <div class="flex items-center gap-1.5">
+                    <span class="text-[11px] font-bold text-emerald-400">✓ Vlastní</span>
+                    <button type="button" data-cosmetics-action="revoke" data-item-id="${safeId}"
+                        class="px-2 py-1 rounded-lg bg-rose-950/80 hover:bg-rose-900 border border-rose-700/50 text-rose-200 text-[11px] font-bold transition">
+                        Odebrat
+                    </button>
+                </div>
+            `;
+        } else {
+            actionHtml = `
+                <button type="button" data-cosmetics-action="grant" data-item-id="${safeId}"
+                    class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-extrabold transition shadow">
+                    + Přidat hráči
+                </button>
+            `;
+        }
+
+        return `
+            <div class="rounded-2xl border ${rarity.cls} p-3 flex flex-col justify-between gap-2.5 bg-slate-950/80">
+                <div class="flex items-start justify-between gap-2">
+                    <div class="min-w-0">
+                        <div class="text-[10px] font-bold uppercase tracking-wider opacity-80">${cat?.icon || ''} ${escapeHtml(cat?.label || '')}</div>
+                        <h5 class="text-sm font-extrabold text-white truncate mt-0.5">${escapeHtml(item.name)}</h5>
+                        <p class="text-[11px] text-slate-400 leading-snug">${escapeHtml(item.desc || '')}</p>
+                    </div>
+                    <span class="text-[10px] font-bold px-1.5 py-0.5 rounded border ${rarity.cls} shrink-0">${rarity.label}</span>
+                </div>
+                <div class="py-1">${renderItemPreview(item, previewUser)}</div>
+                <div class="flex items-center justify-between gap-2 pt-1 border-t border-slate-800/70">
+                    <span class="text-xs font-black text-amber-300">${isFree ? 'Zdarma' : `${item.price} 🪙`}</span>
+                    ${actionHtml}
+                </div>
+            </div>
+        `;
+    }).join('');
+}
+
+export function renderAdminCosmeticsTab() {
+    const container = document.getElementById('admin-cosmetics-content');
+    if (!container || !state.isAdmin) return;
+    bindAdminCosmeticsEvents(container);
+
+    const users = getUserSortedListForAdmin();
+    if (!adminCosmeticsTargetUid || !state.allUsersMap?.[adminCosmeticsTargetUid]) {
+        adminCosmeticsTargetUid = users[0]?.uid || '';
+    }
+
+    const userOptions = users.map(u => {
+        const invCount = getOwnedInventorySet(u).size;
+        const sel = u.uid === adminCosmeticsTargetUid ? 'selected' : '';
+        return `<option value="${escapeHtml(u.uid)}" ${sel}>${escapeHtml(u.avatar || '😊')} ${escapeHtml(u.nickname || 'Hráč')} (${invCount} cosmetics)</option>`;
+    }).join('');
+
+    const catPills = [
+        { key: 'all', label: `Všechny (${SHOP_ITEMS.length})` },
+        ...Object.entries(SHOP_CATEGORIES).map(([key, meta]) => ({
+            key,
+            label: `${meta.icon} ${meta.label}`
+        }))
+    ].map(c => `
+        <button type="button" data-cosmetics-cat="${escapeHtml(c.key)}"
+            class="px-2.5 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap ${adminCosmeticsCategory === c.key
+                ? 'bg-amber-500 text-slate-950 shadow'
+                : 'bg-slate-900 border border-slate-700 text-slate-300 hover:bg-slate-800'}">
+            ${escapeHtml(c.label)}
+        </button>
+    `).join('');
+
+    container.innerHTML = `
+        <div class="bg-slate-950/85 border border-slate-800 rounded-2xl p-4 space-y-3">
+            <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div>
+                    <h4 class="text-base font-extrabold text-white">Všechny cosmetics v Doupěti (${SHOP_ITEMS.length})</h4>
+                    <p class="text-xs text-slate-400">Vyber hráče a můžeš mu libovolnou položku okamžitě přidat nebo odebrat.</p>
+                </div>
+                <div class="flex items-center gap-2">
+                    <label for="admin-cosmetics-target-user" class="text-xs font-bold text-slate-400 whitespace-nowrap">Cílový hráč:</label>
+                    <select id="admin-cosmetics-target-user"
+                        class="min-w-[210px] px-3 py-2 rounded-xl bg-slate-900 border border-amber-500/40 text-sm text-white font-semibold focus:outline-none focus:border-amber-400">
+                        ${userOptions || '<option value="">Žádní hráči</option>'}
+                    </select>
+                </div>
+            </div>
+            <div class="flex flex-col sm:flex-row gap-2.5">
+                <input type="text" id="admin-cosmetics-search" value="${escapeHtml(adminCosmeticsSearchQuery)}"
+                    placeholder="Hledat cosmetic podle názvu, ID nebo kategorie..."
+                    class="flex-1 px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-400">
+            </div>
+            <div class="flex flex-wrap gap-1.5">${catPills}</div>
+        </div>
+        <div id="admin-cosmetics-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3"></div>
+    `;
+
+    renderAdminCosmeticsGrid();
+}
+
+function bindAdminPlayerCosmeticsEvents(body) {
+    if (body.dataset.playerCosmeticsBound === '1') return;
+    body.dataset.playerCosmeticsBound = '1';
+
+    body.addEventListener('click', async (e) => {
+        const btn = e.target.closest('button[data-player-cos-action]');
+        if (!btn || !body.contains(btn) || !state.isAdmin || !adminPlayerCosmeticsUid) return;
+
+        const action = btn.dataset.playerCosAction;
+        if (action === 'remove') {
+            const itemId = btn.dataset.itemId || '';
+            await adminRemoveCosmeticFromUser(adminPlayerCosmeticsUid, itemId);
+        } else if (action === 'add') {
+            const sel = body.querySelector('#admin-player-cos-add-select');
+            const itemId = sel?.value || '';
+            if (itemId) {
+                await adminGrantCosmeticToUser(adminPlayerCosmeticsUid, itemId);
+            }
+        }
+    });
+}
+
+export function renderAdminPlayerCosmeticsModal(uid) {
+    const titleEl = document.getElementById('admin-player-cosmetics-title');
+    const subEl = document.getElementById('admin-player-cosmetics-subtitle');
+    const body = document.getElementById('admin-player-cosmetics-body');
+    if (!body) return;
+    bindAdminPlayerCosmeticsEvents(body);
+
+    const user = state.allUsersMap?.[uid];
+    if (!user) {
+        body.innerHTML = '<p class="text-sm text-rose-300 text-center py-8">Hráč nebyl nalezen.</p>';
+        return;
+    }
+
+    const invIds = Array.from(getOwnedInventorySet(user));
+    const invSet = new Set(invIds);
+    const unownedPaid = SHOP_ITEMS.filter(i => i.price > 0 && !invSet.has(i.id));
+
+    if (titleEl) titleEl.textContent = `🎨 Cosmetics: ${user.nickname || 'Hráč'}`;
+    if (subEl) subEl.textContent = `Vlastní ${invIds.length} zakoupených/přidaných položek (výchozí položky zdarma mají všichni)`;
+
+    const addBarHtml = unownedPaid.length > 0
+        ? `
+            <div class="bg-slate-950/85 border border-slate-800 rounded-2xl p-3.5 flex flex-wrap items-center gap-2.5">
+                <span class="text-xs font-bold text-slate-400">Rychle přidat:</span>
+                <select id="admin-player-cos-add-select"
+                    class="flex-1 min-w-[200px] px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs sm:text-sm text-white focus:outline-none focus:border-emerald-400">
+                    ${unownedPaid.map(i => `<option value="${escapeHtml(i.id)}">${escapeHtml(SHOP_CATEGORIES[i.category]?.icon || '')} ${escapeHtml(i.name)} — ${escapeHtml(SHOP_CATEGORIES[i.category]?.label || '')} (${i.price} 🪙)</option>`).join('')}
+                </select>
+                <button type="button" data-player-cos-action="add"
+                    class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-extrabold transition">
+                    + Přidat
+                </button>
+            </div>
+        `
+        : `<div class="bg-emerald-950/40 border border-emerald-500/40 rounded-xl p-3 text-xs text-emerald-200 font-semibold">Tento hráč už vlastní úplně všechny cosmetics!</div>`;
+
+    const ownedCardsHtml = invIds.length === 0
+        ? `<p class="text-sm text-slate-500 text-center py-10 bg-slate-950/60 border border-slate-800 rounded-2xl">Tento hráč zatím nevlastní žádné cosmetics (kromě výchozích zdarma).</p>`
+        : `<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            ${invIds.map(id => {
+                const item = SHOP_ITEM_MAP[id];
+                const safeId = escapeHtml(id);
+                const equipped = isItemEquippedByUser(user, id);
+                if (!item) {
+                    return `
+                        <div class="rounded-2xl border border-slate-700 bg-slate-950/80 p-3 flex flex-col justify-between gap-2">
+                            <div>
+                                <span class="text-[10px] font-bold uppercase text-slate-500">Neznámé ID</span>
+                                <h5 class="text-sm font-bold text-slate-200 font-mono break-all">${safeId}</h5>
+                            </div>
+                            <button type="button" data-player-cos-action="remove" data-item-id="${safeId}"
+                                class="w-full py-1.5 rounded-lg bg-rose-950 hover:bg-rose-900 border border-rose-700/60 text-rose-200 text-xs font-bold transition">
+                                🗑️ Smazat
+                            </button>
+                        </div>
+                    `;
+                }
+                const rarity = RARITY_META[item.rarity] || RARITY_META.common;
+                const cat = SHOP_CATEGORIES[item.category];
+                return `
+                    <div class="rounded-2xl border ${rarity.cls} bg-slate-950/80 p-3 flex flex-col justify-between gap-2.5">
+                        <div class="flex items-start justify-between gap-2">
+                            <div class="min-w-0">
+                                <div class="text-[10px] font-bold uppercase tracking-wider opacity-80">${cat?.icon || ''} ${escapeHtml(cat?.label || '')}</div>
+                                <h5 class="text-sm font-extrabold text-white truncate mt-0.5">${escapeHtml(item.name)}</h5>
+                            </div>
+                            <span class="text-[10px] font-bold px-1.5 py-0.5 rounded border ${rarity.cls} shrink-0">${rarity.label}</span>
+                        </div>
+                        <div class="py-1">${renderItemPreview(item, user)}</div>
+                        <div class="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-800/70">
+                            ${equipped
+                                ? '<span class="text-[11px] font-bold text-amber-300">✓ Nasazeno</span>'
+                                : '<span class="text-[11px] text-slate-500">V inventáři</span>'}
+                            <button type="button" data-player-cos-action="remove" data-item-id="${safeId}"
+                                class="px-3 py-1.5 rounded-lg bg-rose-950/90 hover:bg-rose-900 border border-rose-700/60 text-rose-200 text-xs font-bold transition">
+                                🗑️ Smazat
+                            </button>
+                        </div>
+                    </div>
+                `;
+            }).join('')}
+        </div>`;
+
+    body.innerHTML = `${addBarHtml}${ownedCardsHtml}`;
+}
+
+export function openAdminPlayerCosmeticsModal(uid) {
+    if (!state.isAdmin || !uid) return;
+    adminPlayerCosmeticsUid = uid;
+    renderAdminPlayerCosmeticsModal(uid);
+    document.getElementById('admin-player-cosmetics-modal')?.classList.remove('hidden');
+}
+
+export function closeAdminPlayerCosmeticsModal() {
+    adminPlayerCosmeticsUid = null;
+    document.getElementById('admin-player-cosmetics-modal')?.classList.add('hidden');
+}

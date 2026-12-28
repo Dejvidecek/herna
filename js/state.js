@@ -19,6 +19,7 @@ export const state = {
     countdownInterval: null,
     adminActiveTab: 'users',
     pendingAdminConfirmHandler: null,
+    challengeConfig: null,
 
     // Stav animace a zvuku Výherního automatu
     slotSoundEnabled: true,

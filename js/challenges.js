@@ -7,12 +7,120 @@ import {
     getWeekKey,
     CHALLENGES_DAILY,
     CHALLENGES_WEEKLY,
-    CHALLENGE_MAP
+    ALL_CHALLENGES
 } from './catalog.js';
+
+export const CHALLENGE_METRICS = [
+    { key: 'daily_claim', label: 'Vyzvednutí denních kreditů' },
+    { key: 'daily_claim_streak', label: 'Série denních kreditů (dny po sobě)' },
+    { key: 'play_game', label: 'Odehrané hry (jakékoli)' },
+    { key: 'farkle_win', label: 'Výhry ve Farkle' },
+    { key: 'farkle_hot_dice', label: 'Horké kostky (Farkle)' },
+    { key: 'farkle_bust_streak', label: 'Busty / nic (Farkle)' },
+    { key: 'machacek_win', label: 'Výhry v Macháčkovi' },
+    { key: 'machacek_reveal_win', label: 'Výhry odhalením (Macháček)' },
+    { key: 'slot_spin', label: 'Otočky na automatu' },
+    { key: 'slot_win', label: 'Výherní otočky na automatu' }
+];
+
+export const CHALLENGE_METRIC_MAP = Object.fromEntries(CHALLENGE_METRICS.map(m => [m.key, m.label]));
 
 let activeChallengesTab = 'daily';
 let notifiedForUid = null;
 let notifiedReadyChallengeKeys = new Set();
+
+function normalizeChallengeDef(raw, fallbackPeriod = 'daily') {
+    if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !raw.id.trim()) return null;
+    const id = raw.id.trim();
+    const period = raw.period === 'weekly' ? 'weekly' : (raw.period === 'daily' ? 'daily' : fallbackPeriod);
+    const metric = Object.prototype.hasOwnProperty.call(CHALLENGE_METRIC_MAP, raw.metric)
+        ? raw.metric
+        : 'play_game';
+    const target = Math.max(1, Math.floor(Number(raw.target) || 1));
+    const reward = Math.max(0, Math.floor(Number(raw.reward) || 0));
+    const icon = String(raw.icon || '🎯').trim().slice(0, 8) || '🎯';
+    const title = String(raw.title || 'Výzva').trim().slice(0, 60) || 'Výzva';
+    const desc = String(raw.desc || '').trim().slice(0, 180);
+    return { id, period, icon, title, desc, target, reward, metric };
+}
+
+export function getChallengeConfigSnapshot() {
+    const raw = (state.challengeConfig && typeof state.challengeConfig === 'object')
+        ? state.challengeConfig
+        : null;
+    const catalog = (raw?.catalog && typeof raw.catalog === 'object' && !Array.isArray(raw.catalog))
+        ? raw.catalog
+        : {};
+    const deletedCatalogIds = Array.isArray(raw?.deletedCatalogIds)
+        ? raw.deletedCatalogIds.filter(id => typeof id === 'string')
+        : [];
+    const dailyIds = Array.isArray(raw?.dailyIds)
+        ? raw.dailyIds.filter(id => typeof id === 'string')
+        : CHALLENGES_DAILY.map(c => c.id);
+    const weeklyIds = Array.isArray(raw?.weeklyIds)
+        ? raw.weeklyIds.filter(id => typeof id === 'string')
+        : CHALLENGES_WEEKLY.map(c => c.id);
+
+    return {
+        dailyIds,
+        weeklyIds,
+        catalog,
+        deletedCatalogIds,
+        hasOverride: Boolean(raw)
+    };
+}
+
+export function getMergedChallengeCatalog() {
+    const cfg = getChallengeConfigSnapshot();
+    const deletedSet = new Set(cfg.deletedCatalogIds);
+    const map = new Map();
+
+    for (const def of ALL_CHALLENGES) {
+        if (deletedSet.has(def.id)) continue;
+        map.set(def.id, { ...def });
+    }
+
+    for (const [id, rawDef] of Object.entries(cfg.catalog)) {
+        if (deletedSet.has(id)) continue;
+        const base = map.get(id);
+        const normalized = normalizeChallengeDef({ ...base, ...rawDef, id }, base?.period || 'daily');
+        if (normalized) map.set(id, normalized);
+    }
+
+    return Array.from(map.values());
+}
+
+export function getActiveChallenges(period = 'daily') {
+    const safePeriod = period === 'weekly' ? 'weekly' : 'daily';
+    const cfg = getChallengeConfigSnapshot();
+    const catalogList = getMergedChallengeCatalog();
+    const catalogMap = new Map(catalogList.map(c => [c.id, c]));
+    const ids = safePeriod === 'weekly' ? cfg.weeklyIds : cfg.dailyIds;
+
+    const result = [];
+    const seen = new Set();
+    for (const id of ids) {
+        if (seen.has(id)) continue;
+        const def = catalogMap.get(id);
+        if (!def) continue;
+        seen.add(id);
+        result.push({ ...def, period: safePeriod });
+    }
+    return result;
+}
+
+export function getChallengeById(challengeId, periodHint = null) {
+    if (!challengeId) return null;
+    if (periodHint === 'daily' || periodHint === 'weekly') {
+        const hit = getActiveChallenges(periodHint).find(c => c.id === challengeId);
+        if (hit) return hit;
+    }
+    const inDaily = getActiveChallenges('daily').find(c => c.id === challengeId);
+    if (inDaily) return inDaily;
+    const inWeekly = getActiveChallenges('weekly').find(c => c.id === challengeId);
+    if (inWeekly) return inWeekly;
+    return getMergedChallengeCatalog().find(c => c.id === challengeId) || null;
+}
 
 export function resetChallengeNotifications() {
     notifiedForUid = null;
@@ -26,7 +134,7 @@ export function checkAndNotifyNewChallenges(userProfile) {
     const todayKey = getLocalDateKey();
     const weekKey = getWeekKey();
     const cs = ensureChallengeBuckets(userProfile.challengeState, todayKey, weekKey);
-    const all = [...CHALLENGES_DAILY, ...CHALLENGES_WEEKLY];
+    const all = [...getActiveChallenges('daily'), ...getActiveChallenges('weekly')];
 
     if (notifiedForUid !== uid) {
         notifiedForUid = uid;
@@ -34,7 +142,7 @@ export function checkAndNotifyNewChallenges(userProfile) {
         for (const ch of all) {
             const periodKey = ch.period === 'daily' ? todayKey : weekKey;
             if (isChallengeReady(cs, ch) || isChallengeClaimed(cs, ch)) {
-                notifiedReadyChallengeKeys.add(`${periodKey}:${ch.id}`);
+                notifiedReadyChallengeKeys.add(`${periodKey}:${ch.period}:${ch.id}`);
             }
         }
         return;
@@ -42,7 +150,7 @@ export function checkAndNotifyNewChallenges(userProfile) {
 
     for (const ch of all) {
         const periodKey = ch.period === 'daily' ? todayKey : weekKey;
-        const key = `${periodKey}:${ch.id}`;
+        const key = `${periodKey}:${ch.period}:${ch.id}`;
         if (isChallengeReady(cs, ch) && !notifiedReadyChallengeKeys.has(key)) {
             notifiedReadyChallengeKeys.add(key);
             showChallengeCompletePopup(ch.title);
@@ -162,11 +270,11 @@ export function isChallengeReady(cs, challenge) {
     return getChallengeProgressValue(cs, challenge) >= challenge.target;
 }
 
-export async function claimChallengeReward(challengeId) {
+export async function claimChallengeReward(challengeId, periodHint = null) {
     const uid = state.currentUser?.uid;
     if (!uid || !challengeId) return;
 
-    const challenge = CHALLENGE_MAP[challengeId];
+    const challenge = getChallengeById(challengeId, periodHint);
     if (!challenge) {
         showToast('Neznámá výzva.', 'error');
         return;
@@ -203,7 +311,6 @@ export async function claimChallengeReward(challengeId) {
         });
 
         showToast(`+${awarded} kreditů za výzvu „${challenge.title}"!`, 'success');
-        // Optimisticky aktualizuj lokální stav, aby UI hned ukázalo "Vyzvednuto"
         if (state.userProfile) {
             if (!state.userProfile.challengeState) state.userProfile.challengeState = {};
             const cs = ensureChallengeBuckets(state.userProfile.challengeState);
@@ -270,52 +377,54 @@ function renderChallengeTile(ch, cs) {
     const ready = isChallengeReady(cs, ch);
     const shownProgress = Math.min(progress, ch.target);
     const pct = Math.min(100, Math.round((shownProgress / ch.target) * 100));
+    const safeId = escapeHtml(ch.id);
+    const safePeriod = ch.period === 'weekly' ? 'weekly' : 'daily';
 
     let actionHtml;
     if (claimed) {
-        actionHtml = `<span class="text-[11px] font-bold text-emerald-400">✓ Hotovo</span>`;
+        actionHtml = `<span class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-950/70 border border-emerald-500/40 text-xs sm:text-sm font-extrabold text-emerald-300">✓ Hotovo</span>`;
     } else if (ready) {
         actionHtml = `
-            <button type="button" onclick="claimChallengeReward('${ch.id}')"
-                class="w-full px-2 py-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-yellow-400 text-slate-900 text-[11px] font-extrabold hover:brightness-110 transition">
-                Vybrat +${ch.reward} 💰
+            <button type="button" onclick="claimChallengeReward('${safeId}', '${safePeriod}')"
+                class="w-full px-3 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-slate-950 text-xs sm:text-sm font-black hover:brightness-110 transition shadow-lg">
+                Vybrat +${ch.reward} 🪙
             </button>`;
     } else {
-        actionHtml = `<span class="text-xs font-black text-amber-300/80">+${ch.reward} 💰</span>`;
+        actionHtml = `<span class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-900 border border-amber-500/25 text-sm sm:text-base font-black text-amber-300">+${ch.reward} 🪙</span>`;
     }
 
     const borderCls = claimed
-        ? 'border-emerald-500/45 bg-emerald-950/25'
+        ? 'border-emerald-500/50 bg-emerald-950/30'
         : ready
-            ? 'border-amber-400/70 bg-amber-950/30 shadow-lg shadow-amber-950/40'
-            : ch.period === 'daily'
-                ? 'border-amber-500/25 bg-slate-950/70'
-                : 'border-sky-500/25 bg-slate-950/70';
+            ? 'border-amber-400/80 bg-amber-950/35 shadow-xl shadow-amber-950/50 ring-1 ring-amber-400/40'
+            : safePeriod === 'daily'
+                ? 'border-amber-500/30 bg-slate-950/80 hover:border-amber-400/50'
+                : 'border-sky-500/30 bg-slate-950/80 hover:border-sky-400/50';
 
     return `
-        <div class="rounded-2xl border ${borderCls} p-2.5 flex flex-col justify-between gap-2 min-w-0 h-full">
-            <div class="space-y-1.5 text-center">
-                <div class="flex items-center justify-center h-10">
-                    <span class="text-2xl leading-none">${ch.icon}</span>
+        <div class="rounded-2xl border ${borderCls} p-4 sm:p-5 flex flex-col justify-between gap-4 min-w-0 h-full transition">
+            <div class="space-y-2.5 text-center">
+                <div class="flex items-center justify-center h-14">
+                    <span class="text-4xl sm:text-5xl leading-none">${escapeHtml(ch.icon)}</span>
                 </div>
-                <h4 class="text-xs font-extrabold text-white leading-tight line-clamp-2">${escapeHtml(ch.title)}</h4>
-                <p class="text-[10px] text-slate-400 leading-snug line-clamp-3">${escapeHtml(ch.desc)}</p>
+                <h4 class="text-sm sm:text-base font-extrabold text-white leading-snug">${escapeHtml(ch.title)}</h4>
+                <p class="text-xs sm:text-sm text-slate-300/90 leading-relaxed">${escapeHtml(ch.desc)}</p>
             </div>
-            <div class="space-y-1.5 pt-1">
-                <div class="flex items-center justify-between text-[10px] font-bold">
-                    <span class="${ready ? 'text-amber-300' : claimed ? 'text-emerald-300' : 'text-slate-500'}">
+            <div class="space-y-2.5 pt-2 border-t border-slate-800/70">
+                <div class="flex items-center justify-between text-xs font-bold">
+                    <span class="${ready ? 'text-amber-300' : claimed ? 'text-emerald-300' : 'text-slate-400'}">
                         ${claimed ? 'Dokončeno' : ready ? 'Splněno!' : 'Postup'}
                     </span>
-                    <span class="text-slate-200 tabular-nums">${shownProgress}/${ch.target}</span>
+                    <span class="text-white tabular-nums">${shownProgress} / ${ch.target}</span>
                 </div>
-                <div class="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                <div class="w-full h-2.5 rounded-full bg-slate-800 overflow-hidden">
                     <div class="h-full transition-all duration-300 ${claimed
                         ? 'bg-emerald-500'
                         : ready
                             ? 'bg-gradient-to-r from-amber-500 to-yellow-300'
                             : 'bg-gradient-to-r from-sky-500 to-emerald-400'}" style="width:${pct}%"></div>
                 </div>
-                <div class="flex items-center justify-center pt-0.5">${actionHtml}</div>
+                <div class="flex items-center justify-center pt-1">${actionHtml}</div>
             </div>
         </div>
     `;
@@ -325,54 +434,47 @@ export function renderChallengesModal() {
     const container = document.getElementById('challenges-list');
     if (!container) return;
 
+    const dailyList = getActiveChallenges('daily');
+    const weeklyList = getActiveChallenges('weekly');
     const cs = ensureChallengeBuckets(state.userProfile?.challengeState);
-    const dailyReadyCount = CHALLENGES_DAILY.filter(ch => isChallengeReady(cs, ch)).length;
-    const weeklyReadyCount = CHALLENGES_WEEKLY.filter(ch => isChallengeReady(cs, ch)).length;
+    const dailyReadyCount = dailyList.filter(ch => isChallengeReady(cs, ch)).length;
+    const weeklyReadyCount = weeklyList.filter(ch => isChallengeReady(cs, ch)).length;
     const isDaily = activeChallengesTab !== 'weekly';
 
     const dailyBadge = dailyReadyCount > 0
-        ? `<span class="ml-1.5 px-1.5 py-0.5 rounded-full text-[10px] font-black bg-amber-400 text-slate-950">${dailyReadyCount}</span>`
+        ? `<span class="ml-2 px-2 py-0.5 rounded-full text-xs font-black bg-amber-400 text-slate-950">${dailyReadyCount}</span>`
         : '';
     const weeklyBadge = weeklyReadyCount > 0
-        ? `<span class="ml-1.5 px-1.5 py-0.5 rounded-full text-[10px] font-black bg-amber-400 text-slate-950">${weeklyReadyCount}</span>`
+        ? `<span class="ml-2 px-2 py-0.5 rounded-full text-xs font-black bg-amber-400 text-slate-950">${weeklyReadyCount}</span>`
         : '';
 
     const tabsHtml = `
-        <div class="flex items-center justify-center gap-2 mb-4 p-1 bg-slate-950 rounded-xl border border-slate-800 max-w-md mx-auto">
+        <div class="flex items-center justify-center gap-2 mb-6 p-1.5 bg-slate-950 rounded-2xl border border-slate-800 max-w-lg mx-auto w-full">
             <button type="button" onclick="setChallengesTab('daily')"
-                class="flex-1 py-2 px-3 rounded-lg text-xs sm:text-sm font-extrabold transition flex items-center justify-center ${isDaily
-                    ? 'bg-amber-500 text-slate-950 shadow'
+                class="flex-1 py-2.5 px-4 rounded-xl text-sm sm:text-base font-extrabold transition flex items-center justify-center ${isDaily
+                    ? 'bg-amber-500 text-slate-950 shadow-lg'
                     : 'text-slate-400 hover:text-white'}">
-                📅 Denní (${CHALLENGES_DAILY.length})${dailyBadge}
+                📅 Denní (${dailyList.length})${dailyBadge}
             </button>
             <button type="button" onclick="setChallengesTab('weekly')"
-                class="flex-1 py-2 px-3 rounded-lg text-xs sm:text-sm font-extrabold transition flex items-center justify-center ${!isDaily
-                    ? 'bg-sky-500 text-slate-950 shadow'
+                class="flex-1 py-2.5 px-4 rounded-xl text-sm sm:text-base font-extrabold transition flex items-center justify-center ${!isDaily
+                    ? 'bg-sky-500 text-slate-950 shadow-lg'
                     : 'text-slate-400 hover:text-white'}">
-                📆 Týdenní (${CHALLENGES_WEEKLY.length})${weeklyBadge}
+                📆 Týdenní (${weeklyList.length})${weeklyBadge}
             </button>
         </div>
     `;
 
-    if (isDaily) {
-        const dailyHtml = CHALLENGES_DAILY.map(ch => renderChallengeTile(ch, cs)).join('');
-        container.innerHTML = `
-            ${tabsHtml}
-            <div class="min-h-[300px] sm:min-h-[340px] flex items-center">
-                <div class="w-full grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">${dailyHtml}</div>
-            </div>
-        `;
-    } else {
-        const weeklyTopHtml = CHALLENGES_WEEKLY.slice(0, 5).map(ch => renderChallengeTile(ch, cs)).join('');
-        const weeklyBottomHtml = CHALLENGES_WEEKLY.slice(5, 10).map(ch => renderChallengeTile(ch, cs)).join('');
-        container.innerHTML = `
-            ${tabsHtml}
-            <div class="space-y-3 min-h-[300px] sm:min-h-[340px]">
-                <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">${weeklyTopHtml}</div>
-                <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">${weeklyBottomHtml}</div>
-            </div>
-        `;
-    }
+    const activeList = isDaily ? dailyList : weeklyList;
+    const bodyHtml = activeList.length === 0
+        ? `<div class="py-16 text-center bg-slate-950/60 border border-slate-800 rounded-2xl text-slate-400 text-sm sm:text-base">
+                Momentálně nejsou aktivní žádné ${isDaily ? 'denní' : 'týdenní'} výzvy.
+           </div>`
+        : `<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
+                ${activeList.map(ch => renderChallengeTile(ch, cs)).join('')}
+           </div>`;
+
+    container.innerHTML = `${tabsHtml}${bodyHtml}`;
 }
 
 window.renderChallengesModal = renderChallengesModal;
