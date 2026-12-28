@@ -172,12 +172,10 @@ export function getDailyShopItems(dateKey = getLocalDateKey()) {
     };
 
     const selected = [
-        ...pickSeeded(pools.nameplateBg, 2, rng),
-        ...pickSeeded(pools.nameColor, 2, rng),
-        ...pickSeeded(pools.nameBadge, 2, rng),
-        ...pickSeeded(pools.diceSkin, 2, rng),
-        ...pickSeeded(pools.cardSkin, 1, rng),
-        ...pickSeeded(pools.frameSkin, 1, rng)
+        ...pickSeeded(pools.nameplateBg, 1, rng),
+        ...pickSeeded(pools.nameColor, 1, rng),
+        ...pickSeeded(pools.nameBadge, 1, rng),
+        ...pickSeeded(pools.diceSkin, 1, rng)
     ];
 
     return selected;
@@ -335,26 +333,6 @@ export const CHALLENGES_DAILY = [
         target: 1,
         reward: 20,
         metric: 'machacek_win'
-    },
-    {
-        id: 'daily_slot_spins',
-        period: 'daily',
-        icon: '🎰',
-        title: 'Točitel',
-        desc: 'Proveď 10 otoček na automatu.',
-        target: 10,
-        reward: 15,
-        metric: 'slot_spin'
-    },
-    {
-        id: 'daily_hot_dice',
-        period: 'daily',
-        icon: '🔥',
-        title: 'Hot dice',
-        desc: 'Získej 1× hot dice ve Farkle.',
-        target: 1,
-        reward: 25,
-        metric: 'farkle_hot_dice'
     }
 ];
 
@@ -418,6 +396,46 @@ export const CHALLENGES_WEEKLY = [
         target: 5,
         reward: 25,
         metric: 'slot_win'
+    },
+    {
+        id: 'weekly_slot_spins_30',
+        period: 'weekly',
+        icon: '🎰',
+        title: 'Automatový maraton',
+        desc: 'Proveď 30 otoček na automatu.',
+        target: 30,
+        reward: 30,
+        metric: 'slot_spin'
+    },
+    {
+        id: 'weekly_farkle_bust_8',
+        period: 'weekly',
+        icon: '💥',
+        title: 'Bust mistr',
+        desc: 'Zaznamenej 8 bustů ve Farkle.',
+        target: 8,
+        reward: 35,
+        metric: 'farkle_bust_streak'
+    },
+    {
+        id: 'weekly_play_15',
+        period: 'weekly',
+        icon: '🎮',
+        title: 'Aktivní hráč',
+        desc: 'Dohraj 15 her.',
+        target: 15,
+        reward: 40,
+        metric: 'play_game'
+    },
+    {
+        id: 'weekly_machacek_win_3',
+        period: 'weekly',
+        icon: '🃏',
+        title: 'Macháček šampion',
+        desc: 'Vyhraj 3 hry Macháček.',
+        target: 3,
+        reward: 35,
+        metric: 'machacek_win'
     }
 ];
 

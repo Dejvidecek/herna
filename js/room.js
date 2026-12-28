@@ -137,7 +137,7 @@ async function tryStartFarkleInTx(tx, ref, latest, prefetchedSnaps = {}) {
             eligiblePlayers.push({
                 uid: p.uid,
                 nickname: uData.nickname || p.nickname,
-                avatar: uData.avatar || p.avatar || '😎',
+                avatar: uData.avatar || p.avatar || '😊',
                 currentCredits: credits,
                 gamesPlayed: uData.gamesPlayed || 0
             });
@@ -456,7 +456,7 @@ export async function removePlayerFromTableById(tableId, targetUid, reasonMessag
                     finalRanking: [{
                         uid: survivor.uid,
                         nickname: survivor.nickname,
-                        avatar: survivor.avatar || '😎',
+                        avatar: survivor.avatar || '😊',
                         score: prevGs.scores?.[survivor.uid] || 0,
                         tiebreakScore: null,
                         reachedTarget: (prevGs.scores?.[survivor.uid] || 0) >= (prevGs.targetScore || FARKLE_TARGET),
@@ -612,7 +612,7 @@ export async function joinFixedTable(tableId) {
                 const entry = {
                     uid: myUid,
                     nickname: myData?.nickname || state.userProfile?.nickname || 'Hráč',
-                    avatar: myData?.avatar || state.userProfile?.avatar || '😎'
+                    avatar: myData?.avatar || state.userProfile?.avatar || '😊'
                 };
 
                 if (alreadyPlayer) {
@@ -698,7 +698,7 @@ export async function joinFixedTable(tableId) {
                 const entry = {
                     uid: myUid,
                     nickname: myData?.nickname || state.userProfile.nickname,
-                    avatar: myData?.avatar || state.userProfile.avatar || '😎'
+                    avatar: myData?.avatar || state.userProfile.avatar || '😊'
                 };
 
                 if (joinAsPlayer) {
@@ -793,7 +793,7 @@ export async function joinFixedTable(tableId) {
             const entry = {
                 uid: myUid,
                 nickname: myData?.nickname || state.userProfile.nickname,
-                avatar: myData?.avatar || state.userProfile.avatar || '😎'
+                avatar: myData?.avatar || state.userProfile.avatar || '😊'
             };
 
             if (joinAsPlayer) {
@@ -891,7 +891,7 @@ export async function sitDownAtTable() {
             const entry = {
                 uid: myUid,
                 nickname: myData.nickname || state.userProfile.nickname,
-                avatar: myData.avatar || state.userProfile.avatar || '😎'
+                avatar: myData.avatar || state.userProfile.avatar || '😊'
             };
             players.push(entry);
 
@@ -955,7 +955,7 @@ export async function stepDownToSpectator() {
             if (!currentEntry) return;
 
             const nick = state.userProfile?.nickname || currentEntry.nickname || 'Hráč';
-            const avatar = state.userProfile?.avatar || currentEntry.avatar || '😎';
+            const avatar = state.userProfile?.avatar || currentEntry.avatar || '😊';
             const players = rawPlayers.filter(p => p?.uid !== myUid);
             const spectators = rawSpectators.filter(s => s?.uid !== myUid);
             spectators.push({
@@ -1387,7 +1387,7 @@ export function renderRoomUI() {
             const liveUser = state.allUsersMap[p.uid];
             const pCredits = liveUser ? liveUser.credits : '—';
             const pName = liveUser?.nickname || p.nickname;
-            const pAvatar = liveUser?.avatar || p.avatar || '😎';
+            const pAvatar = liveUser?.avatar || p.avatar || '😊';
             const isTurn = isPlaying && gs.activePlayerUid === p.uid;
             const isEliminated = isPlaying && room.gameType === 'machacek' && Array.isArray(gs.aliveUids) && !gs.aliveUids.includes(p.uid);
             const crown = (!isFarkle && room.hostUid === p.uid) ? '<span title="Správce stolu" class="text-amber-400 text-xs">👑</span>' : '';
@@ -1418,7 +1418,7 @@ export function renderRoomUI() {
                         : 'bg-slate-950/80 border-slate-800'}">
                     <div class="flex items-center gap-2 min-w-0">
                         <span class="text-lg">${escapeHtml(pAvatar)}</span>
-                        <span class="text-sm font-semibold text-white truncate ${isEliminated ? 'line-through text-slate-400' : ''}">${escapeHtml(pName)}</span>
+                        <span class="text-sm font-semibold truncate ${isEliminated ? 'line-through text-slate-400' : ''}" style="${getNameplateStyles(resolveUserCustomization(liveUser || p)).textStyle}">${escapeHtml(pName)}</span>
                         ${crown}
                         ${isTurn ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-600 text-white font-bold">Na tahu</span>' : ''}
                         ${isEliminated ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-rose-900/70 text-rose-300 font-bold">Venku</span>' : ''}
@@ -1722,7 +1722,7 @@ export async function startGameRound() {
                     eligiblePlayers.push({
                         uid: p.uid,
                         nickname: uData.nickname || p.nickname,
-                        avatar: uData.avatar || p.avatar || '😎',
+                        avatar: uData.avatar || p.avatar || '😊',
                         currentCredits: credits,
                         gamesPlayed: uData.gamesPlayed || 0
                     });

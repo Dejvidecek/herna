@@ -276,7 +276,7 @@ export function renderAdminUsersList() {
                 <div class="flex flex-wrap items-start justify-between gap-3">
                     <div class="flex items-center gap-3 min-w-0">
                         <span class="w-11 h-11 rounded-xl bg-slate-900 border border-slate-700 flex items-center justify-center text-2xl shrink-0">
-                            ${escapeHtml(u.avatar || '😎')}
+                            ${escapeHtml(u.avatar || '😊')}
                         </span>
                         <div class="min-w-0">
                             <div class="flex items-center gap-1.5 flex-wrap">
@@ -480,7 +480,7 @@ export function renderAdminTablesList() {
                             : `<div class="flex flex-wrap gap-1.5">${players.map(p => {
                                 const liveUser = state.allUsersMap?.[p.uid];
                                 const liveName = liveUser?.nickname || p.nickname || 'Hráč';
-                                const liveAvatar = liveUser?.avatar || p.avatar || '😎';
+                                const liveAvatar = liveUser?.avatar || p.avatar || '😊';
                                 return `
                                     <span class="px-2 py-1 rounded-lg bg-slate-950 border border-slate-700 text-slate-200 inline-flex items-center gap-1.5">
                                         ${escapeHtml(liveAvatar)} ${escapeHtml(liveName)}

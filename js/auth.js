@@ -173,7 +173,7 @@ export async function handleSignedInUser(fbUser) {
             const newProfile = {
                 nickname: rawNick.length >= 3 ? rawNick : `Hráč_${fbUser.uid.slice(0, 4)}`,
                 email: fbUser.email || '',
-                avatar: state.selectedAvatar || '😎',
+                avatar: state.selectedAvatar || '😊',
                 credits: 10,
                 lastDailyClaim: getTodayStr(),
                 wins: 0,

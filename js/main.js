@@ -12,7 +12,7 @@ import {
     writeUserUpdate
 } from './firebase.js';
 import { state } from './state.js';
-import { getTodayStr, showToast, renderAvatarPicker } from './utils.js';
+import { getTodayStr, showToast, renderAvatarPicker, escapeHtml } from './utils.js';
 import {
     switchAuthTab,
     showAuthError,
@@ -62,7 +62,7 @@ async function sendChatMessage(tableId, inputId) {
 
     const myUid = state.currentUser.uid;
     const sender = state.userProfile.nickname || 'Hráč';
-    const avatar = state.userProfile.avatar || '😎';
+    const avatar = state.userProfile.avatar || '😊';
     const messageText = text.slice(0, 160);
 
     input.value = '';
@@ -105,10 +105,10 @@ function openProfileModal() {
     if (!nickInput || !modal) return;
 
     nickInput.value = state.userProfile.nickname || '';
-    state.profileSelectedAvatar = state.userProfile.avatar || '😎';
-    renderAvatarPicker('profile-avatar-picker', state.profileSelectedAvatar, (av) => {
-        state.profileSelectedAvatar = av;
-    });
+    state.profileSelectedAvatar = state.userProfile.avatar || '😊';
+    // Avatar je nyní pouze cosmetic – žádný volný výběr
+    const picker = document.getElementById('profile-avatar-picker');
+    if (picker) picker.innerHTML = `<div class="text-4xl">${escapeHtml(state.profileSelectedAvatar)}</div>`;
     try { renderProfileCustomizationFolders(); } catch (e) { console.error(e); }
     try { renderProfileMatchHistory(); } catch (e) { console.error(e); }
     modal.classList.remove('hidden');
@@ -119,10 +119,10 @@ function closeProfileModal() {
 }
 
 function initUIEvents() {
-    // Výběr avatara při registraci
-    renderAvatarPicker('avatar-picker', state.selectedAvatar, (av) => {
-        state.selectedAvatar = av;
-    });
+    // Při registraci žádný výběr avatara – default 😊
+    state.selectedAvatar = '😊';
+    const regPicker = document.getElementById('avatar-picker');
+    if (regPicker) regPicker.innerHTML = '<div class="text-4xl">😊</div>';
 
     // Přepínač Přihlášení / Registrace
     document.getElementById('tab-login-btn')?.addEventListener('click', () => switchAuthTab('login'));
@@ -236,7 +236,7 @@ function initUIEvents() {
             const newProfile = {
                 nickname,
                 email,
-                avatar: state.selectedAvatar || '😎',
+                avatar: state.selectedAvatar || '😊',
                 credits: 10,
                 lastDailyClaim: getTodayStr(),
                 wins: 0,
@@ -327,7 +327,7 @@ function initUIEvents() {
         try {
             await writeUserUpdate(state.currentUser.uid, {
                 nickname,
-                avatar: state.profileSelectedAvatar || '😎'
+                avatar: state.profileSelectedAvatar || '😊'
             });
             closeProfileModal();
             showToast('Profil byl úspěšně aktualizován.', 'success');

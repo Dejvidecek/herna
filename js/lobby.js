@@ -31,7 +31,7 @@ export function updateHeaderUI() {
     const avatarEl = document.getElementById('header-avatar');
     const nickEl = document.getElementById('header-nickname');
     if (creditsEl) creditsEl.textContent = String(credits);
-    if (avatarEl) avatarEl.textContent = state.userProfile.avatar || '😎';
+    if (avatarEl) avatarEl.textContent = state.userProfile.avatar || '😊';
     if (nickEl) nickEl.textContent = state.userProfile.nickname || 'Hráč';
 
     const adminBtn = document.getElementById('open-admin-btn');
@@ -142,9 +142,9 @@ export function renderLeaderboard(users) {
             <div class="px-4 py-3 flex items-center justify-between gap-2 ${isMe ? 'bg-emerald-950/40' : ''}">
                 <div class="flex items-center gap-2.5 min-w-0">
                     <span class="text-base shrink-0">${medal}</span>
-                    <span class="text-lg shrink-0">${escapeHtml(u.avatar || '😎')}</span>
+                    <span class="text-lg shrink-0">${escapeHtml(u.avatar || '😊')}</span>
                     <div class="min-w-0">
-                        <p class="text-sm font-bold text-white truncate flex items-center gap-1">
+                        <p class="text-sm font-bold truncate flex items-center gap-1" style="${getNameplateStyles(resolveUserCustomization(u)).textStyle}">
                             <span class="truncate">${escapeHtml(u.nickname || 'Hráč')}</span>
                             ${isUserAdmin ? '<span title="Správce Doupěte" class="text-[11px] text-violet-400">🛡️</span>' : ''}
                             ${isMe ? '<span class="text-[10px] text-emerald-400">(ty)</span>' : ''}

@@ -111,7 +111,7 @@ export function renderShopModal() {
     const inv = getUserInventorySet(state.userProfile);
     const credits = Math.max(0, Number(state.userProfile?.credits) || 0);
 
-    container.innerHTML = items.map(item => {
+    container.innerHTML = `<div class="grid grid-cols-4 gap-3">${items.map(item => {
         const owned = inv.has(item.id) || item.price === 0;
         const rarity = RARITY_META[item.rarity] || RARITY_META.common;
         const cat = SHOP_CATEGORIES[item.category];
@@ -143,7 +143,7 @@ export function renderShopModal() {
                 </div>
             </div>
         `;
-    }).join('');
+    }).join('')}</div>`;
 }
 
 export async function buyShopItem(itemId) {

@@ -49,13 +49,13 @@ function buildPrivateRoomPayload(duel, cfg) {
             {
                 uid: duel.player1Uid,
                 nickname: duel.player1Nick || 'Hráč',
-                avatar: duel.player1Avatar || '😎',
+                avatar: duel.player1Avatar || '😊',
                 ready: false
             },
             {
                 uid: duel.player2Uid,
                 nickname: duel.player2Nick || 'Hráč',
-                avatar: duel.player2Avatar || '😎',
+                avatar: duel.player2Avatar || '😊',
                 ready: false
             }
         ],
@@ -145,10 +145,10 @@ export async function sendDuelChallenge() {
             bet,
             player1Uid: myUid,
             player1Nick: state.userProfile?.nickname || 'Hráč',
-            player1Avatar: state.userProfile?.avatar || '😎',
+            player1Avatar: state.userProfile?.avatar || '😊',
             player2Uid: targetUid,
             player2Nick: target.nickname || 'Hráč',
-            player2Avatar: target.avatar || '😎',
+            player2Avatar: target.avatar || '😊',
             roomId: null,
             createdAt: Date.now(),
             expiresAt: Date.now() + DUEL_INVITE_TTL_MS
@@ -280,7 +280,7 @@ export async function finalizeDuelMatch(room, result = {}) {
             players: (room.players || []).map(p => ({
                 uid: p.uid,
                 nickname: p.nickname || 'Hráč',
-                avatar: p.avatar || '😎'
+                avatar: p.avatar || '😊'
             })),
             winnerUids,
             summaryText,

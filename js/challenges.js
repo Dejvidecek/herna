@@ -85,13 +85,29 @@ export function applyChallengeEventToUserData(userData, eventType, amount = 1, t
 export async function recordChallengeEvent(uid, eventType, amount = 1) {
     if (!uid || !eventType) return;
     try {
+        let newlyReady = [];
         await runTransaction(db, async (tx) => {
             const ref = userDoc(uid);
             const snap = await tx.get(ref);
             if (!snap.exists()) return;
+            const oldCs = ensureChallengeBuckets(snap.data()?.challengeState);
             const nextCs = applyChallengeEventToUserData(snap.data(), eventType, amount);
             tx.update(ref, { challengeState: nextCs });
+
+            // Detekce nově splněných výzev
+            const all = [...CHALLENGES_DAILY, ...CHALLENGES_WEEKLY];
+            for (const ch of all) {
+                const wasReady = isChallengeReady(oldCs, ch);
+                const isNowReady = isChallengeReady(nextCs, ch);
+                if (!wasReady && isNowReady) {
+                    newlyReady.push(ch.title);
+                }
+            }
         });
+        // Zobraz popup pro nově splněné (jen pro aktuálního uživatele)
+        if (newlyReady.length && state.currentUser?.uid === uid) {
+            newlyReady.forEach(title => showChallengeCompletePopup(title));
+        }
     } catch (err) {
         console.error('Chyba uložení postupu výzvy:', err);
     }
@@ -163,6 +179,20 @@ export async function claimChallengeReward(challengeId) {
         });
 
         showToast(`+${awarded} kreditů za výzvu „${challenge.title}"!`, 'success');
+        // Optimisticky aktualizuj lokální stav, aby UI hned ukázalo "Vyzvednuto"
+        if (state.userProfile) {
+            if (!state.userProfile.challengeState) state.userProfile.challengeState = {};
+            const cs = ensureChallengeBuckets(state.userProfile.challengeState);
+            if (challenge.period === 'daily') {
+                if (!cs.dailyClaimed) cs.dailyClaimed = {};
+                cs.dailyClaimed[challenge.id] = true;
+            } else {
+                if (!cs.weeklyClaimed) cs.weeklyClaimed = {};
+                cs.weeklyClaimed[challenge.id] = true;
+            }
+            state.userProfile.challengeState = cs;
+            state.userProfile.credits = (Number(state.userProfile.credits) || 0) + awarded;
+        }
         if (typeof window.renderChallengesModal === 'function') {
             window.renderChallengesModal();
         }
@@ -176,83 +206,104 @@ export async function claimChallengeReward(challengeId) {
         }
     }
 }
+
+export function showChallengeCompletePopup(title) {
+    let popup = document.getElementById('challenge-complete-popup');
+    if (!popup) {
+        popup = document.createElement('div');
+        popup.id = 'challenge-complete-popup';
+        popup.className = 'fixed top-16 left-1/2 -translate-x-1/2 z-[100] px-5 py-3 rounded-2xl bg-gradient-to-r from-amber-500 to-yellow-400 text-slate-900 font-extrabold text-sm shadow-xl transition-all duration-300 opacity-0 pointer-events-none';
+        popup.style.transform = 'translate(-50%, -10px)';
+        document.body.appendChild(popup);
+    }
+    popup.textContent = `🎉 Splnil jsi výzvu „${title}"! Vyzvedni si odměnu.`;
+    popup.classList.remove('opacity-0');
+    popup.style.transform = 'translate(-50%, 0)';
+    setTimeout(() => {
+        popup.classList.add('opacity-0');
+        popup.style.transform = 'translate(-50%, -10px)';
+    }, 3500);
+}
+
 window.claimChallengeReward = claimChallengeReward;
+
+function renderChallengeTile(ch, cs) {
+    const progress = getChallengeProgressValue(cs, ch);
+    const claimed = isChallengeClaimed(cs, ch);
+    const ready = isChallengeReady(cs, ch);
+    const shownProgress = Math.min(progress, ch.target);
+    const pct = Math.min(100, Math.round((shownProgress / ch.target) * 100));
+
+    let actionHtml;
+    if (claimed) {
+        actionHtml = `<span class="text-xs font-bold text-emerald-400">✓ Vyzvednuto</span>`;
+    } else if (ready) {
+        actionHtml = `
+            <button type="button" onclick="claimChallengeReward('${ch.id}')"
+                class="px-3 py-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-yellow-400 text-slate-900 text-xs font-extrabold hover:brightness-110 transition">
+                +${ch.reward} 💰
+            </button>`;
+    } else {
+        actionHtml = `<span class="text-xs font-bold text-slate-500">+${ch.reward} 💰</span>`;
+    }
+
+    return `
+        <div class="rounded-2xl border border-slate-700/60 bg-slate-900/70 p-3 space-y-2">
+            <div class="flex items-start justify-between gap-2">
+                <div class="flex items-start gap-2 min-w-0">
+                    <span class="text-xl shrink-0">${ch.icon}</span>
+                    <div class="min-w-0">
+                        <h4 class="text-sm font-extrabold text-white truncate">${escapeHtml(ch.title)}</h4>
+                        <p class="text-[11px] text-slate-400 mt-0.5 line-clamp-2">${escapeHtml(ch.desc)}</p>
+                    </div>
+                </div>
+                ${actionHtml}
+            </div>
+            <div class="space-y-1">
+                <div class="flex items-center justify-between text-[10px] font-bold">
+                    <span class="${ready ? 'text-amber-300' : claimed ? 'text-emerald-300' : 'text-slate-400'}">
+                        ${claimed ? 'Dokončeno' : ready ? 'Připraveno!' : 'Postup'}
+                    </span>
+                    <span class="text-slate-200 tabular-nums">${shownProgress}/${ch.target}</span>
+                </div>
+                <div class="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                    <div class="h-full transition-all duration-300 ${claimed
+                        ? 'bg-emerald-500'
+                        : ready
+                            ? 'bg-gradient-to-r from-amber-500 to-yellow-300'
+                            : 'bg-gradient-to-r from-sky-500 to-emerald-400'}" style="width:${pct}%"></div>
+                </div>
+            </div>
+        </div>
+    `;
+}
 
 export function renderChallengesModal() {
     const container = document.getElementById('challenges-list');
     if (!container) return;
 
     const cs = ensureChallengeBuckets(state.userProfile?.challengeState);
-    const list = activeChallengesTab === 'weekly' ? CHALLENGES_WEEKLY : CHALLENGES_DAILY;
 
-    const tabsHtml = `
-        <div class="flex gap-2 mb-4">
-            <button type="button" onclick="setChallengesTab('daily')"
-                class="flex-1 py-2 rounded-xl text-sm font-bold transition ${activeChallengesTab === 'daily'
-                    ? 'bg-amber-500 text-slate-900'
-                    : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}">
-                Denní
-            </button>
-            <button type="button" onclick="setChallengesTab('weekly')"
-                class="flex-1 py-2 rounded-xl text-sm font-bold transition ${activeChallengesTab === 'weekly'
-                    ? 'bg-amber-500 text-slate-900'
-                    : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}">
-                Týdenní
-            </button>
+    const dailyHtml = CHALLENGES_DAILY.map(ch => renderChallengeTile(ch, cs)).join('');
+    const weeklyHtml = CHALLENGES_WEEKLY.map(ch => renderChallengeTile(ch, cs)).join('');
+
+    container.innerHTML = `
+        <div class="flex gap-6">
+            <div class="flex-1 min-w-0">
+                <h3 class="text-sm font-extrabold text-amber-300 mb-3 flex items-center gap-2">
+                    <span>📅</span> Denní výzvy (5)
+                </h3>
+                <div class="space-y-2.5">${dailyHtml}</div>
+            </div>
+            <div class="w-px bg-slate-700/60 self-stretch"></div>
+            <div class="flex-1 min-w-0">
+                <h3 class="text-sm font-extrabold text-sky-300 mb-3 flex items-center gap-2">
+                    <span>📆</span> Týdenní výzvy (10)
+                </h3>
+                <div class="space-y-2.5">${weeklyHtml}</div>
+            </div>
         </div>
     `;
-
-    container.innerHTML = tabsHtml + list.map(ch => {
-        const progress = getChallengeProgressValue(cs, ch);
-        const claimed = isChallengeClaimed(cs, ch);
-        const ready = isChallengeReady(cs, ch);
-        const shownProgress = Math.min(progress, ch.target);
-        const pct = Math.min(100, Math.round((shownProgress / ch.target) * 100));
-
-        let actionHtml;
-        if (claimed) {
-            actionHtml = `<span class="text-xs font-bold text-emerald-400">✓ Vyzvednuto</span>`;
-        } else if (ready) {
-            actionHtml = `
-                <button type="button" onclick="claimChallengeReward('${ch.id}')"
-                    class="px-3 py-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-yellow-400 text-slate-900 text-xs font-extrabold hover:brightness-110 transition">
-                    +${ch.reward} 💰
-                </button>`;
-        } else {
-            actionHtml = `<span class="text-xs font-bold text-slate-500">+${ch.reward} 💰</span>`;
-        }
-
-        return `
-            <div class="rounded-2xl border border-slate-700/60 bg-slate-900/70 p-3.5 space-y-2.5">
-                <div class="flex items-start justify-between gap-3">
-                    <div class="flex items-start gap-2.5 min-w-0">
-                        <span class="text-2xl shrink-0">${ch.icon}</span>
-                        <div class="min-w-0">
-                            <h4 class="text-sm font-extrabold text-white">${escapeHtml(ch.title)}</h4>
-                            <p class="text-xs text-slate-400 mt-0.5">${escapeHtml(ch.desc)}</p>
-                        </div>
-                    </div>
-                    ${actionHtml}
-                </div>
-
-                <div class="space-y-1">
-                    <div class="flex items-center justify-between text-[11px] font-bold">
-                        <span class="${ready ? 'text-amber-300' : claimed ? 'text-emerald-300' : 'text-slate-400'}">
-                            ${claimed ? 'Dokončeno' : ready ? 'Připraveno k vyzvednutí!' : 'Postup'}
-                        </span>
-                        <span class="text-slate-200 tabular-nums">${shownProgress}/${ch.target}</span>
-                    </div>
-                    <div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
-                        <div class="h-full transition-all duration-300 ${claimed
-                            ? 'bg-emerald-500'
-                            : ready
-                                ? 'bg-gradient-to-r from-amber-500 to-yellow-300'
-                                : 'bg-gradient-to-r from-sky-500 to-emerald-400'}" style="width:${pct}%"></div>
-                    </div>
-                </div>
-            </div>
-        `;
-    }).join('');
 }
 
 window.renderChallengesModal = renderChallengesModal;
