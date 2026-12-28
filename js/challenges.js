@@ -382,49 +382,49 @@ function renderChallengeTile(ch, cs) {
 
     let actionHtml;
     if (claimed) {
-        actionHtml = `<span class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-950/70 border border-emerald-500/40 text-xs sm:text-sm font-extrabold text-emerald-300">✓ Hotovo</span>`;
+        actionHtml = `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-950/70 border border-emerald-500/40 text-[11px] font-extrabold text-emerald-300">✓ Hotovo</span>`;
     } else if (ready) {
         actionHtml = `
             <button type="button" onclick="claimChallengeReward('${safeId}', '${safePeriod}')"
-                class="w-full px-3 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-slate-950 text-xs sm:text-sm font-black hover:brightness-110 transition shadow-lg">
+                class="w-full px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-yellow-400 text-slate-950 text-[11px] font-black hover:brightness-110 transition shadow">
                 Vybrat +${ch.reward} 🪙
             </button>`;
     } else {
-        actionHtml = `<span class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-900 border border-amber-500/25 text-sm sm:text-base font-black text-amber-300">+${ch.reward} 🪙</span>`;
+        actionHtml = `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 border border-amber-500/25 text-xs font-black text-amber-300">+${ch.reward} 🪙</span>`;
     }
 
     const borderCls = claimed
         ? 'border-emerald-500/50 bg-emerald-950/30'
         : ready
-            ? 'border-amber-400/80 bg-amber-950/35 shadow-xl shadow-amber-950/50 ring-1 ring-amber-400/40'
+            ? 'border-amber-400/80 bg-amber-950/35 shadow-lg shadow-amber-950/50 ring-1 ring-amber-400/40'
             : safePeriod === 'daily'
                 ? 'border-amber-500/30 bg-slate-950/80 hover:border-amber-400/50'
                 : 'border-sky-500/30 bg-slate-950/80 hover:border-sky-400/50';
 
     return `
-        <div class="rounded-2xl border ${borderCls} p-4 sm:p-5 flex flex-col justify-between gap-4 min-w-0 h-full transition">
-            <div class="space-y-2.5 text-center">
-                <div class="flex items-center justify-center h-14">
-                    <span class="text-4xl sm:text-5xl leading-none">${escapeHtml(ch.icon)}</span>
+        <div class="rounded-2xl border ${borderCls} p-3 flex flex-col justify-between gap-2.5 min-w-0 h-full transition">
+            <div class="space-y-1.5 text-center">
+                <div class="flex items-center justify-center h-10">
+                    <span class="text-3xl leading-none">${escapeHtml(ch.icon)}</span>
                 </div>
-                <h4 class="text-sm sm:text-base font-extrabold text-white leading-snug">${escapeHtml(ch.title)}</h4>
-                <p class="text-xs sm:text-sm text-slate-300/90 leading-relaxed">${escapeHtml(ch.desc)}</p>
+                <h4 class="text-xs sm:text-sm font-extrabold text-white leading-tight line-clamp-2">${escapeHtml(ch.title)}</h4>
+                <p class="text-[11px] text-slate-300/90 leading-snug line-clamp-3">${escapeHtml(ch.desc)}</p>
             </div>
-            <div class="space-y-2.5 pt-2 border-t border-slate-800/70">
-                <div class="flex items-center justify-between text-xs font-bold">
+            <div class="space-y-1.5 pt-2 border-t border-slate-800/70">
+                <div class="flex items-center justify-between text-[11px] font-bold">
                     <span class="${ready ? 'text-amber-300' : claimed ? 'text-emerald-300' : 'text-slate-400'}">
                         ${claimed ? 'Dokončeno' : ready ? 'Splněno!' : 'Postup'}
                     </span>
-                    <span class="text-white tabular-nums">${shownProgress} / ${ch.target}</span>
+                    <span class="text-white tabular-nums">${shownProgress}/${ch.target}</span>
                 </div>
-                <div class="w-full h-2.5 rounded-full bg-slate-800 overflow-hidden">
+                <div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
                     <div class="h-full transition-all duration-300 ${claimed
                         ? 'bg-emerald-500'
                         : ready
                             ? 'bg-gradient-to-r from-amber-500 to-yellow-300'
                             : 'bg-gradient-to-r from-sky-500 to-emerald-400'}" style="width:${pct}%"></div>
                 </div>
-                <div class="flex items-center justify-center pt-1">${actionHtml}</div>
+                <div class="flex items-center justify-center pt-0.5">${actionHtml}</div>
             </div>
         </div>
     `;
@@ -442,23 +442,23 @@ export function renderChallengesModal() {
     const isDaily = activeChallengesTab !== 'weekly';
 
     const dailyBadge = dailyReadyCount > 0
-        ? `<span class="ml-2 px-2 py-0.5 rounded-full text-xs font-black bg-amber-400 text-slate-950">${dailyReadyCount}</span>`
+        ? `<span class="ml-1.5 px-1.5 py-0.5 rounded-full text-[10px] font-black bg-amber-400 text-slate-950">${dailyReadyCount}</span>`
         : '';
     const weeklyBadge = weeklyReadyCount > 0
-        ? `<span class="ml-2 px-2 py-0.5 rounded-full text-xs font-black bg-amber-400 text-slate-950">${weeklyReadyCount}</span>`
+        ? `<span class="ml-1.5 px-1.5 py-0.5 rounded-full text-[10px] font-black bg-amber-400 text-slate-950">${weeklyReadyCount}</span>`
         : '';
 
     const tabsHtml = `
-        <div class="flex items-center justify-center gap-2 mb-6 p-1.5 bg-slate-950 rounded-2xl border border-slate-800 max-w-lg mx-auto w-full">
+        <div class="flex items-center justify-center gap-2 mb-3 p-1 bg-slate-950 rounded-xl border border-slate-800 max-w-md mx-auto w-full">
             <button type="button" onclick="setChallengesTab('daily')"
-                class="flex-1 py-2.5 px-4 rounded-xl text-sm sm:text-base font-extrabold transition flex items-center justify-center ${isDaily
-                    ? 'bg-amber-500 text-slate-950 shadow-lg'
+                class="flex-1 py-2 px-3 rounded-lg text-xs sm:text-sm font-extrabold transition flex items-center justify-center ${isDaily
+                    ? 'bg-amber-500 text-slate-950 shadow'
                     : 'text-slate-400 hover:text-white'}">
                 📅 Denní (${dailyList.length})${dailyBadge}
             </button>
             <button type="button" onclick="setChallengesTab('weekly')"
-                class="flex-1 py-2.5 px-4 rounded-xl text-sm sm:text-base font-extrabold transition flex items-center justify-center ${!isDaily
-                    ? 'bg-sky-500 text-slate-950 shadow-lg'
+                class="flex-1 py-2 px-3 rounded-lg text-xs sm:text-sm font-extrabold transition flex items-center justify-center ${!isDaily
+                    ? 'bg-sky-500 text-slate-950 shadow'
                     : 'text-slate-400 hover:text-white'}">
                 📆 Týdenní (${weeklyList.length})${weeklyBadge}
             </button>
@@ -467,10 +467,10 @@ export function renderChallengesModal() {
 
     const activeList = isDaily ? dailyList : weeklyList;
     const bodyHtml = activeList.length === 0
-        ? `<div class="py-16 text-center bg-slate-950/60 border border-slate-800 rounded-2xl text-slate-400 text-sm sm:text-base">
+        ? `<div class="py-12 text-center bg-slate-950/60 border border-slate-800 rounded-2xl text-slate-400 text-sm">
                 Momentálně nejsou aktivní žádné ${isDaily ? 'denní' : 'týdenní'} výzvy.
            </div>`
-        : `<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
+        : `<div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
                 ${activeList.map(ch => renderChallengeTile(ch, cs)).join('')}
            </div>`;
 

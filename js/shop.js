@@ -11,7 +11,8 @@ import {
     GAME_CUSTOMIZATION_FOLDERS,
     resolveUserCustomization,
     getEquippedAvatarEmoji,
-    renderStyledDiceSVG
+    renderStyledDiceSVG,
+    sortCosmetics
 } from './catalog.js';
 
 let shopCountdownTimer = null;
@@ -115,23 +116,23 @@ export function renderShopModal() {
         const canBuy = !owned && credits >= item.price;
 
         return `
-            <div class="rounded-2xl border ${rarity.cls} p-3 space-y-2.5 flex flex-col justify-between">
+            <div class="rounded-2xl border ${rarity.cls} p-4 sm:p-5 space-y-3 flex flex-col justify-between bg-slate-950/70">
                 <div class="flex items-start justify-between gap-2">
                     <div class="min-w-0">
-                        <div class="text-[10px] font-bold uppercase tracking-wider opacity-80">${cat?.icon || ''} ${escapeHtml(cat?.label || '')}</div>
-                        <h4 class="text-sm font-extrabold text-white mt-0.5 truncate">${escapeHtml(item.name)}</h4>
-                        <p class="text-[11px] text-slate-400 mt-0.5">${escapeHtml(item.desc || '')}</p>
+                        <div class="text-[11px] font-bold uppercase tracking-wider opacity-80">${cat?.icon || ''} ${escapeHtml(cat?.label || '')}</div>
+                        <h4 class="text-base sm:text-lg font-extrabold text-white mt-0.5 truncate">${escapeHtml(item.name)}</h4>
+                        <p class="text-xs text-slate-400 mt-0.5">${escapeHtml(item.desc || '')}</p>
                     </div>
-                    <span class="text-[10px] font-bold px-1.5 py-0.5 rounded border ${rarity.cls} shrink-0">${rarity.label}</span>
+                    <span class="text-[11px] font-bold px-2 py-0.5 rounded border ${rarity.cls} shrink-0">${rarity.label}</span>
                 </div>
-                ${renderItemPreview(item, state.userProfile)}
-                <div class="flex items-center justify-between gap-2 pt-1">
-                    <span class="text-sm font-black text-amber-300">${item.price === 0 ? 'Zdarma' : `${item.price} 💰`}</span>
+                <div class="py-2">${renderItemPreview(item, state.userProfile)}</div>
+                <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/70">
+                    <span class="text-base font-black text-amber-300">${item.price === 0 ? 'Zdarma' : `${item.price} 💰`}</span>
                     ${owned
-                        ? `<span class="text-xs font-bold text-emerald-400">✓ Vlastníš</span>`
+                        ? `<span class="text-xs sm:text-sm font-bold text-emerald-400">✓ Vlastníš</span>`
                         : `<button type="button" onclick="buyShopItem('${item.id}')"
-                            class="px-3 py-1.5 rounded-lg text-xs font-extrabold transition ${canBuy
-                                ? 'bg-gradient-to-r from-amber-500 to-yellow-400 text-slate-900 hover:brightness-110'
+                            class="px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition ${canBuy
+                                ? 'bg-gradient-to-r from-amber-500 to-yellow-400 text-slate-900 hover:brightness-110 shadow'
                                 : 'bg-slate-700 text-slate-400 cursor-not-allowed'}"
                             ${canBuy ? '' : 'disabled'}>
                             Koupit
@@ -217,9 +218,9 @@ window.closeShopModal = closeShopModal;
 // ========== PROFIL – složky customizace ==========
 
 function renderSelectableGroup(title, category, selectedId, inventorySet, gameKey = null) {
-    const items = getItemsByCategory(category).filter(i =>
+    const items = sortCosmetics(getItemsByCategory(category).filter(i =>
         i.price === 0 || inventorySet.has(i.id) || i.id === selectedId
-    );
+    ));
 
     return `
         <div class="space-y-2">

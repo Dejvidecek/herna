@@ -26,7 +26,8 @@ import {
     RARITY_META,
     CHALLENGES_DAILY,
     CHALLENGES_WEEKLY,
-    DEFAULT_CUSTOMIZATION
+    DEFAULT_CUSTOMIZATION,
+    sortCosmetics
 } from './catalog.js';
 import {
     CHALLENGE_METRICS,
@@ -1218,13 +1219,6 @@ function bindAdminChallengesEvents(container) {
             if (targetId) {
                 await adminAddActiveChallenge(period, targetId);
             }
-        } else if (action === 'swap-active') {
-            const card = btn.closest('[data-active-ch-card]');
-            const select = card?.querySelector('select[data-swap-select]');
-            const replacementId = select?.value || '';
-            if (replacementId) {
-                await adminSwapActiveChallenge(period, chId, replacementId);
-            }
         } else if (action === 'delete-catalog') {
             const def = getMergedChallengeCatalog().find(c => c.id === chId);
             openAdminActionModal({
@@ -1272,26 +1266,6 @@ async function adminRemoveActiveChallenge(period, chId) {
     }
 }
 
-async function adminSwapActiveChallenge(period, oldId, newId) {
-    if (!oldId || !newId || oldId === newId) return;
-    try {
-        const cfg = buildMutableChallengeConfig();
-        const listKey = period === 'weekly' ? 'weeklyIds' : 'dailyIds';
-        if (cfg[listKey].includes(newId)) {
-            showToast('Vybraná náhradní výzva už je v tomto seznamu aktivní.', 'info');
-            return;
-        }
-        const idx = cfg[listKey].indexOf(oldId);
-        if (idx === -1) return;
-        cfg[listKey][idx] = newId;
-        await persistChallengeConfig(cfg);
-        showToast('Výzva byla nahrazena.', 'success');
-    } catch (err) {
-        console.error('Chyba nahrazení výzvy:', err);
-        showToast('Nepodařilo se vyměnit výzvu.', 'error');
-    }
-}
-
 async function adminDeleteCatalogChallenge(chId) {
     try {
         const cfg = buildMutableChallengeConfig();
@@ -1323,13 +1297,9 @@ function renderActiveChallengeSection(period, activeList, fullCatalog) {
         ? `<p class="text-xs text-slate-500 italic py-4 text-center bg-slate-900/40 rounded-xl border border-slate-800">Žádné aktivní výzvy.</p>`
         : activeList.map(ch => {
             const safeId = escapeHtml(ch.id);
-            const swapOptions = fullCatalog
-                .filter(opt => opt.id !== ch.id && !activeSet.has(opt.id))
-                .map(opt => `<option value="${escapeHtml(opt.id)}">${escapeHtml(opt.icon)} ${escapeHtml(opt.title)} (+${opt.reward} 🪙)</option>`)
-                .join('');
             const metricLabel = CHALLENGE_METRIC_MAP[ch.metric] || ch.metric;
             return `
-                <div data-active-ch-card class="bg-slate-950/90 border ${accentBorder} rounded-2xl p-3.5 space-y-2.5">
+                <div data-active-ch-card class="bg-slate-950/90 border ${accentBorder} rounded-2xl p-3.5">
                     <div class="flex flex-wrap items-start justify-between gap-2">
                         <div class="flex items-start gap-2.5 min-w-0 flex-1">
                             <span class="text-2xl leading-none shrink-0 mt-0.5">${escapeHtml(ch.icon)}</span>
@@ -1354,18 +1324,6 @@ function renderActiveChallengeSection(period, activeList, fullCatalog) {
                             </button>
                         </div>
                     </div>
-                    ${swapOptions ? `
-                        <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-800/80">
-                            <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Vyměnit za:</span>
-                            <select data-swap-select class="flex-1 min-w-[180px] px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white focus:outline-none focus:border-violet-400">
-                                ${swapOptions}
-                            </select>
-                            <button type="button" data-ch-action="swap-active" data-period="${period}" data-ch-id="${safeId}"
-                                class="px-3 py-1.5 rounded-lg bg-violet-600/90 hover:bg-violet-500 text-white text-xs font-bold transition">
-                                🔁 Nahradit
-                            </button>
-                        </div>
-                    ` : ''}
                 </div>
             `;
         }).join('');
@@ -1745,7 +1703,7 @@ function renderAdminCosmeticsGrid() {
     const invSet = getOwnedInventorySet(targetUser);
     const q = adminCosmeticsSearchQuery.trim().toLowerCase();
 
-    const filtered = SHOP_ITEMS.filter(item => {
+    const filtered = sortCosmetics(SHOP_ITEMS.filter(item => {
         if (adminCosmeticsCategory !== 'all' && item.category !== adminCosmeticsCategory) return false;
         if (!q) return true;
         const catLabel = SHOP_CATEGORIES[item.category]?.label || '';
@@ -1753,16 +1711,17 @@ function renderAdminCosmeticsGrid() {
             || (item.desc || '').toLowerCase().includes(q)
             || item.id.toLowerCase().includes(q)
             || catLabel.toLowerCase().includes(q);
-    });
+    }));
 
     if (filtered.length === 0) {
-        grid.innerHTML = '<p class="col-span-full text-sm text-slate-500 text-center py-8 bg-slate-950/60 border border-slate-800 rounded-2xl">Žádné cosmetics neodpovídají filtru.</p>';
+        grid.className = '';
+        grid.innerHTML = '<p class="text-sm text-slate-500 text-center py-8 bg-slate-950/60 border border-slate-800 rounded-2xl">Žádné cosmetics neodpovídají filtru.</p>';
         return;
     }
 
     const previewUser = targetUser || state.userProfile || { nickname: 'Hráč', avatar: '😊' };
 
-    grid.innerHTML = filtered.map(item => {
+    const renderCard = (item) => {
         const rarity = RARITY_META[item.rarity] || RARITY_META.common;
         const cat = SHOP_CATEGORIES[item.category];
         const isFree = item.price === 0;
@@ -1810,7 +1769,33 @@ function renderAdminCosmeticsGrid() {
                 </div>
             </div>
         `;
-    }).join('');
+    };
+
+    if (adminCosmeticsCategory === 'all') {
+        grid.className = 'space-y-5';
+        const groups = Object.entries(SHOP_CATEGORIES)
+            .map(([catKey, catMeta]) => ({
+                catKey,
+                catMeta,
+                items: filtered.filter(i => i.category === catKey)
+            }))
+            .filter(g => g.items.length > 0);
+        grid.innerHTML = groups.map(g => `
+            <section class="space-y-2.5">
+                <h5 class="text-xs sm:text-sm font-extrabold uppercase tracking-wider text-amber-300 flex items-center gap-2 border-b border-slate-800 pb-1.5">
+                    <span>${g.catMeta.icon}</span>
+                    <span>${escapeHtml(g.catMeta.label)}</span>
+                    <span class="text-slate-500 font-bold">(${g.items.length})</span>
+                </h5>
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                    ${g.items.map(renderCard).join('')}
+                </div>
+            </section>
+        `).join('');
+    } else {
+        grid.className = 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3';
+        grid.innerHTML = filtered.map(renderCard).join('');
+    }
 }
 
 export function renderAdminCosmeticsTab() {
@@ -1907,9 +1892,12 @@ export function renderAdminPlayerCosmeticsModal(uid) {
         return;
     }
 
-    const invIds = Array.from(getOwnedInventorySet(user));
-    const invSet = new Set(invIds);
-    const unownedPaid = SHOP_ITEMS.filter(i => i.price > 0 && !invSet.has(i.id));
+    const rawInvIds = Array.from(getOwnedInventorySet(user));
+    const invSet = new Set(rawInvIds);
+    const knownOwned = sortCosmetics(rawInvIds.map(id => SHOP_ITEM_MAP[id]).filter(Boolean)).map(i => i.id);
+    const unknownOwned = rawInvIds.filter(id => !SHOP_ITEM_MAP[id]).sort();
+    const invIds = [...knownOwned, ...unknownOwned];
+    const unownedPaid = sortCosmetics(SHOP_ITEMS.filter(i => i.price > 0 && !invSet.has(i.id)));
 
     if (titleEl) titleEl.textContent = `🎨 Cosmetics: ${user.nickname || 'Hráč'}`;
     if (subEl) subEl.textContent = `Vlastní ${invIds.length} zakoupených/přidaných položek (výchozí položky zdarma mají všichni)`;

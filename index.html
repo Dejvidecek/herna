@@ -636,31 +636,33 @@
 
 
     <!-- MODAL: Daily Shop -->
-    <div id="shop-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-        <div class="bg-slate-900 border border-amber-500/30 rounded-2xl max-w-2xl w-full p-5 sm:p-6 shadow-2xl my-4 max-h-[92vh] overflow-y-auto">
-            <div class="flex items-center justify-between gap-2 mb-1">
-                <h3 class="text-xl font-extrabold text-white flex items-center gap-2">🛍️ Daily Shop</h3>
-                <button type="button" id="close-shop-modal" class="text-slate-400 hover:text-white text-xl font-bold px-2">✕</button>
+    <div id="shop-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
+        <div class="bg-slate-900 border border-amber-500/35 rounded-3xl w-[94vw] max-w-5xl p-6 sm:p-8 shadow-2xl my-4 max-h-[94vh] overflow-y-auto">
+            <div class="flex items-center justify-between gap-2 pb-3 mb-2 border-b border-slate-800">
+                <div>
+                    <h3 class="text-2xl sm:text-3xl font-extrabold text-white flex items-center gap-2.5">🛍️ Daily Shop</h3>
+                    <p class="text-xs sm:text-sm text-slate-400 mt-1">
+                        Nabídka se mění každý den o půlnoci.
+                        Obnovení za <span id="shop-countdown" class="font-bold text-amber-300 tabular-nums">--:--:--</span>
+                    </p>
+                </div>
+                <button type="button" id="close-shop-modal" class="text-slate-400 hover:text-white text-2xl font-bold px-3 py-1 rounded-xl hover:bg-slate-800 transition">✕</button>
             </div>
-            <p class="text-xs text-slate-400 mb-4">
-                Nabídka se mění každý den o půlnoci.
-                Obnovení za <span id="shop-countdown" class="font-bold text-amber-300 tabular-nums">--:--:--</span>
-            </p>
-            <div id="shop-items" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+            <div id="shop-items" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 pt-2"></div>
         </div>
     </div>
 
     <!-- MODAL: Challenges -->
-    <div id="challenges-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
-        <div class="bg-slate-900 border border-sky-500/40 rounded-3xl w-[96vw] max-w-[1440px] min-h-[82vh] max-h-[94vh] p-5 sm:p-8 shadow-2xl flex flex-col">
-            <div class="flex items-center justify-between gap-2 pb-4 mb-2 border-b border-slate-800">
+    <div id="challenges-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
+        <div class="bg-slate-900 border border-sky-500/40 rounded-3xl w-[95vw] max-w-6xl p-4 sm:p-6 shadow-2xl my-2 max-h-[96vh] overflow-y-auto">
+            <div class="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-800">
                 <div>
-                    <h3 class="text-2xl sm:text-3xl font-extrabold text-white flex items-center gap-2.5">🎯 Výzvy</h3>
-                    <p class="text-xs sm:text-sm text-slate-400 mt-0.5">Plň denní a týdenní úkoly a sbírej kredity navíc</p>
+                    <h3 class="text-xl sm:text-2xl font-extrabold text-white flex items-center gap-2">🎯 Výzvy</h3>
+                    <p class="text-xs text-slate-400 mt-0.5">Plň denní a týdenní úkoly a sbírej kredity navíc</p>
                 </div>
-                <button type="button" id="close-challenges-modal" class="text-slate-400 hover:text-white text-2xl font-bold px-3 py-1 rounded-xl hover:bg-slate-800 transition">✕</button>
+                <button type="button" id="close-challenges-modal" class="text-slate-400 hover:text-white text-xl font-bold px-2.5 py-1 rounded-xl hover:bg-slate-800 transition">✕</button>
             </div>
-            <div id="challenges-list" class="flex-1 overflow-y-auto pr-1 pt-2 space-y-4"></div>
+            <div id="challenges-list" class="space-y-3"></div>
         </div>
     </div>
 

@@ -198,6 +198,23 @@ export const SHOP_ITEMS = [
 
 export const SHOP_ITEM_MAP = Object.fromEntries(SHOP_ITEMS.map(i => [i.id, i]));
 
+export const CATEGORY_ORDER = Object.fromEntries(Object.keys(SHOP_CATEGORIES).map((k, idx) => [k, idx]));
+export const RARITY_ORDER = { common: 0, rare: 1, epic: 2, legendary: 3 };
+
+export function sortCosmetics(items) {
+    return [...(Array.isArray(items) ? items : [])].sort((a, b) => {
+        const catA = Object.prototype.hasOwnProperty.call(CATEGORY_ORDER, a?.category) ? CATEGORY_ORDER[a.category] : 99;
+        const catB = Object.prototype.hasOwnProperty.call(CATEGORY_ORDER, b?.category) ? CATEGORY_ORDER[b.category] : 99;
+        if (catA !== catB) return catA - catB;
+        const rarA = Object.prototype.hasOwnProperty.call(RARITY_ORDER, a?.rarity) ? RARITY_ORDER[a.rarity] : 99;
+        const rarB = Object.prototype.hasOwnProperty.call(RARITY_ORDER, b?.rarity) ? RARITY_ORDER[b.rarity] : 99;
+        if (rarA !== rarB) return rarA - rarB;
+        const priceDiff = (Number(a?.price) || 0) - (Number(b?.price) || 0);
+        if (priceDiff !== 0) return priceDiff;
+        return String(a?.name || '').localeCompare(String(b?.name || ''), 'cs');
+    });
+}
+
 export function getItemsByCategory(category) {
     return SHOP_ITEMS.filter(i => i.category === category);
 }
