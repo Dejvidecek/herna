@@ -21,7 +21,7 @@ import { escapeHtml, showToast } from '../utils.js';
 import { leaveRoomLocal } from '../room.js';
 import { startPresenceHeartbeat, stopPresenceHeartbeat } from '../presence.js';
 import { applyChallengeEventToUserData } from '../challenges.js';
-import { SHOP_ITEM_MAP, resolveUserCustomization } from '../catalog.js';
+import { SHOP_ITEM_MAP, getNameplateStyles, getEquippedAvatarEmoji, resolveUserCustomization } from '../catalog.js';
 
 // Všechny platné kombinace 2 a 3 linií stejného symbolu (bez vzniku nechtěné další linie)
 const SLOT_TWO_LINE_COMBOS = [
@@ -1194,16 +1194,17 @@ export function renderSlotRoomUI(cardFlipMode = 'none') {
         if (activePlayer) {
             const liveUser = state.allUsersMap?.[activePlayer.uid];
             const pCredits = liveUser ? (Number(liveUser.credits) || 0) : '—';
-            const pAvatar = liveUser?.avatar || activePlayer.avatar || '😎';
+            const np = getNameplateStyles(resolveUserCustomization(liveUser || activePlayer));
+            const pAvatar = getEquippedAvatarEmoji(liveUser || activePlayer);
             const kickBtn = state.isAdmin && activePlayer.uid !== state.currentUser.uid
                 ? `<button type="button" data-slot-action="kick" data-uid="${escapeHtml(activePlayer.uid)}" title="Vyhodit od automatu" class="px-1.5 py-0.5 rounded bg-rose-950 hover:bg-rose-800 text-rose-300 text-[11px] font-bold transition">👢</button>`
                 : '';
             activeBox.innerHTML = `
-                <div class="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-amber-950/35 border border-amber-500/40">
+                <div class="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border ring-1 ring-amber-400/50" style="${np.bgStyle}">
                     <div class="flex items-center gap-2 min-w-0">
                         <span class="text-xl">${escapeHtml(pAvatar)}</span>
                         <div class="min-w-0">
-                            <p class="text-sm font-bold text-white truncate">${escapeHtml(activeName)}</p>
+                            <p class="text-sm font-bold truncate" style="${np.textStyle}">${escapeHtml(activeName)}</p>
                             <p class="text-[10px] text-amber-300 font-semibold">Právě točí válce</p>
                         </div>
                     </div>
@@ -1230,13 +1231,14 @@ export function renderSlotRoomUI(cardFlipMode = 'none') {
             specList.innerHTML = spectators.map(s => {
                 const liveUser = state.allUsersMap?.[s.uid];
                 const sName = liveUser?.nickname || s.nickname || 'Divák';
-                const sAvatar = liveUser?.avatar || s.avatar || '👀';
+                const np = getNameplateStyles(resolveUserCustomization(liveUser || s));
+                const sAvatar = getEquippedAvatarEmoji(liveUser || s);
                 const kickBtn = state.isAdmin && s.uid !== state.currentUser.uid
                     ? `<button type="button" data-slot-action="kick" data-uid="${escapeHtml(s.uid)}" title="Vyhodit diváka" class="ml-1 text-rose-400 hover:text-rose-200">✕</button>`
                     : '';
                 return `
-                    <span class="px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-300 inline-flex items-center">
-                        ${escapeHtml(sAvatar)} ${escapeHtml(sName)}${kickBtn}
+                    <span class="px-2 py-1 rounded-lg border text-xs inline-flex items-center gap-1" style="${np.bgStyle}">
+                        <span>${escapeHtml(sAvatar)}</span><span style="${np.textStyle}">${escapeHtml(sName)}</span>${kickBtn}
                     </span>
                 `;
             }).join('');

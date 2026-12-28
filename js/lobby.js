@@ -1,7 +1,7 @@
 import { db, runTransaction, roomDoc, userDoc } from './firebase.js';
 import { state, FIXED_TABLES_CONFIG, createDefaultTableData } from './state.js';
 import { escapeHtml, getTodayStr, updateDailyRewardButton, showToast } from './utils.js';
-import { getNameplateStyles, resolveUserCustomization } from './catalog.js';
+import { getNameplateStyles, getEquippedAvatarEmoji, resolveUserCustomization } from './catalog.js';
 import { renderSlotRoomUI } from './games/automat.js';
 import { applyChallengeEventToUserData } from './challenges.js';
 
@@ -30,9 +30,15 @@ export function updateHeaderUI() {
     const creditsEl = document.getElementById('header-credits');
     const avatarEl = document.getElementById('header-avatar');
     const nickEl = document.getElementById('header-nickname');
+    const profileBtn = document.getElementById('open-profile-btn');
+    const np = getNameplateStyles(resolveUserCustomization(state.userProfile));
     if (creditsEl) creditsEl.textContent = String(credits);
-    if (avatarEl) avatarEl.textContent = state.userProfile.avatar || '😊';
-    if (nickEl) nickEl.textContent = state.userProfile.nickname || 'Hráč';
+    if (avatarEl) avatarEl.textContent = getEquippedAvatarEmoji(state.userProfile);
+    if (nickEl) {
+        nickEl.textContent = state.userProfile.nickname || 'Hráč';
+        nickEl.setAttribute('style', np.textStyle || '');
+    }
+    if (profileBtn) profileBtn.setAttribute('style', np.bgStyle || '');
 
     const adminBtn = document.getElementById('open-admin-btn');
     if (adminBtn) adminBtn.classList.toggle('hidden', !state.isAdmin);
@@ -140,23 +146,26 @@ export function renderLeaderboard(users) {
                     title="Vyzvat na duel">⚔️</button>`
             : '';
 
+        const np = getNameplateStyles(resolveUserCustomization(u));
+        const avatarEmoji = getEquippedAvatarEmoji(u);
+
         return `
-            <div class="px-4 py-3 flex items-center justify-between gap-2 ${isMe ? 'bg-emerald-950/40' : ''}">
+            <div class="mx-2 my-1.5 rounded-xl border px-3 py-2.5 flex items-center justify-between gap-2 ${isMe ? 'ring-1 ring-emerald-400/70' : ''}" style="${np.bgStyle}">
                 <div class="flex items-center gap-2.5 min-w-0">
                     <span class="text-base shrink-0">${medal}</span>
-                    <span class="text-lg shrink-0">${escapeHtml(u.avatar || '😊')}</span>
+                    <span class="text-lg shrink-0">${escapeHtml(avatarEmoji)}</span>
                     <div class="min-w-0">
-                        <p class="text-sm font-bold truncate flex items-center gap-1" style="${getNameplateStyles(resolveUserCustomization(u)).textStyle}">
-                            <span class="truncate">${escapeHtml(u.nickname || 'Hráč')}</span>
+                        <p class="text-sm font-bold truncate flex items-center gap-1">
+                            <span class="truncate" style="${np.textStyle}">${escapeHtml(u.nickname || 'Hráč')}</span>
                             ${isUserAdmin ? '<span title="Správce Doupěte" class="text-[11px] text-violet-400">🛡️</span>' : ''}
-                            ${isMe ? '<span class="text-[10px] text-emerald-400">(ty)</span>' : ''}
+                            ${isMe ? '<span class="text-[10px] text-emerald-300">(ty)</span>' : ''}
                         </p>
-                        <p class="text-[11px] text-slate-400">Výher: ${wins} • Her: ${gamesPlayed}</p>
+                        <p class="text-[11px] text-slate-300/80">Výher: ${wins} • Her: ${gamesPlayed}</p>
                     </div>
                 </div>
                 <div class="flex items-center gap-1.5 shrink-0">
                     ${duelBtn}
-                    <div class="px-2.5 py-1 rounded-lg bg-slate-950 border border-amber-500/30 text-amber-300 font-extrabold text-xs">
+                    <div class="px-2.5 py-1 rounded-lg bg-slate-950/80 border border-amber-500/30 text-amber-300 font-extrabold text-xs">
                         🪙 ${credits}
                     </div>
                 </div>

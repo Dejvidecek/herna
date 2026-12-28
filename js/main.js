@@ -35,6 +35,7 @@ import {
     closeAdminActionModal
 } from './admin.js';
 import { openShopModal, closeShopModal, renderProfileCustomizationFolders } from './shop.js';
+import { getEquippedAvatarEmoji } from './catalog.js';
 import { openChallengesModal, closeChallengesModal } from './challenges.js';
 import {
     closeDuelChallengeModal,
@@ -104,8 +105,8 @@ function openProfileModal() {
     if (!nickInput || !modal) return;
 
     nickInput.value = state.userProfile.nickname || '';
-    state.profileSelectedAvatar = state.userProfile.avatar || '😊';
-    // Avatar je nyní pouze cosmetic – žádný volný výběr
+    state.profileSelectedAvatar = getEquippedAvatarEmoji(state.userProfile);
+    // Avatar je pouze výchozí 😊 nebo koupený v Daily Shopu
     const picker = document.getElementById('profile-avatar-picker');
     if (picker) picker.innerHTML = `<div class="text-4xl">${escapeHtml(state.profileSelectedAvatar)}</div>`;
     try { renderProfileCustomizationFolders(); } catch (e) { console.error(e); }

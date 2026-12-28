@@ -11,8 +11,8 @@ export const state = {
     unsubscribeUsers: null,
     unsubscribeRooms: null,
     unsubscribeAdmins: null,
-    selectedAvatar: '😎',
-    profileSelectedAvatar: '😎',
+    selectedAvatar: '😊',
+    profileSelectedAvatar: '😊',
     isActionLocked: false,
     pendingLeavePromise: null,
     fixedTablesMap: {},
@@ -35,7 +35,7 @@ export const state = {
     slotAnimTimers: []
 };
 
-export const AVATARS = ['😎', '🤠', '🦊', '🦁', '🐼', '🐸', '🤖', '👻', '🧙', '🧛', '🥷', '👑'];
+export const AVATARS = ['😊'];
 
 // Pravidla Farkle (původně Souboj kostek)
 export const FARKLE_BETS = [2, 5, 10, 20];

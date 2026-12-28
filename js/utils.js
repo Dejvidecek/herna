@@ -2,6 +2,7 @@ import { state, AVATARS, MACHACEK_ORDER } from './state.js';
 import {
     renderStyledDiceSVG,
     getNameplateStyles,
+    getEquippedAvatarEmoji,
     getUserEquippedDiceSkin,
     resolveUserCustomization
 } from './catalog.js';
@@ -132,7 +133,7 @@ export function renderPlayerNameplate(userOrUid, {
     const uid = typeof userOrUid === 'string' ? userOrUid : userOrUid?.uid;
     const userObj = getUserByUid(uid, typeof userOrUid === 'object' ? userOrUid : null);
     const np = getNameplateStyles(resolveUserCustomization(userObj));
-    const avatar = escapeHtml(userObj?.avatar || fallbackAvatar);
+    const avatar = escapeHtml(userObj ? getEquippedAvatarEmoji(userObj) : fallbackAvatar);
     const name = escapeHtml(userObj?.nickname || fallbackName);
     const isAdmin = Boolean(showAdminShield && uid && state.adminUids?.has(uid));
     const isMe = Boolean(showMeTag && uid && state.currentUser?.uid === uid);

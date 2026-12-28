@@ -86,7 +86,7 @@ export const GAME_CUSTOMIZATION_FOLDERS = [
 ];
 
 export const DEFAULT_CUSTOMIZATION = {
-    avatar: 'avatar_cool',
+    avatar: 'avatar_default',
     nameplateBg: 'bg_default',
     nameColor: 'color_default',
     games: {
@@ -98,11 +98,12 @@ export const DEFAULT_CUSTOMIZATION = {
 };
 
 export const SHOP_ITEMS = [
-    // --- Avatary (cosmetic) ---
-    { id: 'avatar_cool', category: 'avatar', rarity: 'common', price: 0, name: 'Cool', desc: 'Klasický cool.', emoji: '😎' },
-    { id: 'avatar_cowboy', category: 'avatar', rarity: 'common', price: 0, name: 'Kovboj', desc: 'Westernový.', emoji: '🤠' },
-    { id: 'avatar_fox', category: 'avatar', rarity: 'common', price: 0, name: 'Liška', desc: 'Chytrá liška.', emoji: '🦊' },
-    { id: 'avatar_lion', category: 'avatar', rarity: 'common', price: 0, name: 'Lev', desc: 'Král zvířat.', emoji: '🦁' },
+    // --- Avatary (výchozí je pouze jeden; ostatní jen z Daily Shopu) ---
+    { id: 'avatar_default', category: 'avatar', rarity: 'common', price: 0, name: 'Výchozí', desc: 'Základní smajlík.', emoji: '😊' },
+    { id: 'avatar_cool', category: 'avatar', rarity: 'common', price: 25, name: 'Cool', desc: 'Klasický cool.', emoji: '😎' },
+    { id: 'avatar_cowboy', category: 'avatar', rarity: 'common', price: 25, name: 'Kovboj', desc: 'Westernový.', emoji: '🤠' },
+    { id: 'avatar_fox', category: 'avatar', rarity: 'common', price: 30, name: 'Liška', desc: 'Chytrá liška.', emoji: '🦊' },
+    { id: 'avatar_lion', category: 'avatar', rarity: 'common', price: 30, name: 'Lev', desc: 'Král zvířat.', emoji: '🦁' },
     { id: 'avatar_panda', category: 'avatar', rarity: 'common', price: 20, name: 'Panda', desc: 'Roztomilá panda.', emoji: '🐼' },
     { id: 'avatar_frog', category: 'avatar', rarity: 'common', price: 20, name: 'Žába', desc: 'Žabák.', emoji: '🐸' },
     { id: 'avatar_robot', category: 'avatar', rarity: 'rare', price: 50, name: 'Robot', desc: 'Futuristický robot.', emoji: '🤖' },
@@ -239,7 +240,7 @@ export function getUserEquippedDiceSkin(userProfile, gameType = 'kostky') {
 export function getEquippedAvatarEmoji(userProfile) {
     const resolved = resolveUserCustomization(userProfile);
     const item = SHOP_ITEM_MAP[resolved.avatar];
-    return item?.emoji || userProfile?.avatar || '😎';
+    return item?.emoji || '😊';
 }
 
 export function getNameplateStyles(customization) {

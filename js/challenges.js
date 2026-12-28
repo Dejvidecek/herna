@@ -238,33 +238,38 @@ function renderChallengeTile(ch, cs) {
 
     let actionHtml;
     if (claimed) {
-        actionHtml = `<span class="text-xs font-bold text-emerald-400">✓ Vyzvednuto</span>`;
+        actionHtml = `<span class="text-[11px] font-bold text-emerald-400">✓ Hotovo</span>`;
     } else if (ready) {
         actionHtml = `
             <button type="button" onclick="claimChallengeReward('${ch.id}')"
-                class="px-3 py-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-yellow-400 text-slate-900 text-xs font-extrabold hover:brightness-110 transition">
-                +${ch.reward} 💰
+                class="w-full px-2 py-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-yellow-400 text-slate-900 text-[11px] font-extrabold hover:brightness-110 transition">
+                Vybrat +${ch.reward} 💰
             </button>`;
     } else {
-        actionHtml = `<span class="text-xs font-bold text-slate-500">+${ch.reward} 💰</span>`;
+        actionHtml = `<span class="text-xs font-black text-amber-300/80">+${ch.reward} 💰</span>`;
     }
 
+    const borderCls = claimed
+        ? 'border-emerald-500/45 bg-emerald-950/25'
+        : ready
+            ? 'border-amber-400/70 bg-amber-950/30 shadow-lg shadow-amber-950/40'
+            : ch.period === 'daily'
+                ? 'border-amber-500/25 bg-slate-950/70'
+                : 'border-sky-500/25 bg-slate-950/70';
+
     return `
-        <div class="rounded-2xl border border-slate-700/60 bg-slate-900/70 p-3 space-y-2">
-            <div class="flex items-start justify-between gap-2">
-                <div class="flex items-start gap-2 min-w-0">
-                    <span class="text-xl shrink-0">${ch.icon}</span>
-                    <div class="min-w-0">
-                        <h4 class="text-sm font-extrabold text-white truncate">${escapeHtml(ch.title)}</h4>
-                        <p class="text-[11px] text-slate-400 mt-0.5 line-clamp-2">${escapeHtml(ch.desc)}</p>
-                    </div>
+        <div class="rounded-2xl border ${borderCls} p-2.5 flex flex-col justify-between gap-2 min-w-0 h-full">
+            <div class="space-y-1.5 text-center">
+                <div class="flex items-center justify-center h-10">
+                    <span class="text-2xl leading-none">${ch.icon}</span>
                 </div>
-                ${actionHtml}
+                <h4 class="text-xs font-extrabold text-white leading-tight line-clamp-2">${escapeHtml(ch.title)}</h4>
+                <p class="text-[10px] text-slate-400 leading-snug line-clamp-3">${escapeHtml(ch.desc)}</p>
             </div>
-            <div class="space-y-1">
+            <div class="space-y-1.5 pt-1">
                 <div class="flex items-center justify-between text-[10px] font-bold">
-                    <span class="${ready ? 'text-amber-300' : claimed ? 'text-emerald-300' : 'text-slate-400'}">
-                        ${claimed ? 'Dokončeno' : ready ? 'Připraveno!' : 'Postup'}
+                    <span class="${ready ? 'text-amber-300' : claimed ? 'text-emerald-300' : 'text-slate-500'}">
+                        ${claimed ? 'Dokončeno' : ready ? 'Splněno!' : 'Postup'}
                     </span>
                     <span class="text-slate-200 tabular-nums">${shownProgress}/${ch.target}</span>
                 </div>
@@ -275,6 +280,7 @@ function renderChallengeTile(ch, cs) {
                             ? 'bg-gradient-to-r from-amber-500 to-yellow-300'
                             : 'bg-gradient-to-r from-sky-500 to-emerald-400'}" style="width:${pct}%"></div>
                 </div>
+                <div class="flex items-center justify-center pt-0.5">${actionHtml}</div>
             </div>
         </div>
     `;
@@ -287,21 +293,23 @@ export function renderChallengesModal() {
     const cs = ensureChallengeBuckets(state.userProfile?.challengeState);
 
     const dailyHtml = CHALLENGES_DAILY.map(ch => renderChallengeTile(ch, cs)).join('');
-    const weeklyHtml = CHALLENGES_WEEKLY.map(ch => renderChallengeTile(ch, cs)).join('');
+    const weeklyTopHtml = CHALLENGES_WEEKLY.slice(0, 5).map(ch => renderChallengeTile(ch, cs)).join('');
+    const weeklyBottomHtml = CHALLENGES_WEEKLY.slice(5, 10).map(ch => renderChallengeTile(ch, cs)).join('');
 
     container.innerHTML = `
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+        <div class="grid grid-cols-1 xl:grid-cols-2 gap-5 items-start">
             <div class="min-w-0">
                 <h3 class="text-sm font-extrabold text-amber-300 mb-3 flex items-center gap-2">
                     <span>📅</span> Denní výzvy (${CHALLENGES_DAILY.length})
                 </h3>
-                <div class="space-y-2.5">${dailyHtml}</div>
+                <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2.5">${dailyHtml}</div>
             </div>
-            <div class="min-w-0 md:border-l md:border-slate-700/60 md:pl-5">
-                <h3 class="text-sm font-extrabold text-sky-300 mb-3 flex items-center gap-2">
+            <div class="min-w-0 xl:border-l xl:border-slate-700/60 xl:pl-5 space-y-2.5">
+                <h3 class="text-sm font-extrabold text-sky-300 flex items-center gap-2">
                     <span>📆</span> Týdenní výzvy (${CHALLENGES_WEEKLY.length})
                 </h3>
-                <div class="space-y-2.5">${weeklyHtml}</div>
+                <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2.5">${weeklyTopHtml}</div>
+                <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2.5">${weeklyBottomHtml}</div>
             </div>
         </div>
     `;

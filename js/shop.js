@@ -10,6 +10,7 @@ import {
     RARITY_META,
     GAME_CUSTOMIZATION_FOLDERS,
     resolveUserCustomization,
+    getEquippedAvatarEmoji,
     renderStyledDiceSVG
 } from './catalog.js';
 
@@ -49,7 +50,7 @@ function getUserInventorySet(userProfile) {
 
 function renderItemPreview(item, userProfile) {
     const nick = escapeHtml(userProfile?.nickname || 'Hráč');
-    const avatar = escapeHtml(userProfile?.avatar || '😎');
+    const avatar = escapeHtml(getEquippedAvatarEmoji(userProfile));
 
     if (item.category === 'diceSkin') {
         return `

@@ -3,6 +3,7 @@ import { state, FARKLE_TARGET } from '../state.js';
 import { escapeHtml, escapeJsAttr, renderDiceSVG, getPlayerDiceSkin, showToast } from '../utils.js';
 import { recordChallengeEvent, applyChallengeEventToUserData } from '../challenges.js';
 import { finalizeDuelMatch } from '../duels.js';
+import { getNameplateStyles, getEquippedAvatarEmoji, resolveUserCustomization } from '../catalog.js';
 
 
 function diceSvgForUid(uid, value, animate = false, sizeClass = 'w-11 h-11 sm:w-14 sm:h-14') {
@@ -515,7 +516,8 @@ function getPlayerNick(players, uid) {
 }
 
 function getPlayerAvatar(players, uid) {
-    return state.allUsersMap[uid]?.avatar || players.find(p => p.uid === uid)?.avatar || '😎';
+    const userObj = state.allUsersMap[uid] || players.find(p => p.uid === uid) || null;
+    return getEquippedAvatarEmoji(userObj);
 }
 
 function syncLocalSelectionContext(room) {
@@ -1192,12 +1194,21 @@ function renderOnTableStandings(room, gs, isMyTurn = false) {
                         badgeHtml = `<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-600/80 text-white font-bold">✓ Odehrál</span>`;
                     }
 
+                    const liveUser = state.allUsersMap[p.uid] || p;
+                    const np = getNameplateStyles(resolveUserCustomization(liveUser));
+                    const activeRingCls = isActive
+                        ? 'ring-2 ring-amber-400 shadow-lg'
+                        : reached
+                            ? 'ring-1 ring-amber-300/60'
+                            : '';
+
                     return `
-                        <div class="rounded-xl border px-2.5 py-2 transition ${cardCls} ${reached ? 'ring-1 ring-amber-300/60' : ''}">
+                        <div class="rounded-xl border px-2.5 py-2 transition ${cardCls} ${activeRingCls}" style="${np.bgStyle}">
                             <div class="flex items-center justify-between gap-1">
-                                <span class="text-xs font-extrabold text-white truncate">
+                                <span class="text-xs font-extrabold truncate">
                                     <span class="text-amber-300/90 mr-0.5">#${ranks[p.uid]}</span>
-                                    ${escapeHtml(getPlayerAvatar(players, p.uid))} ${escapeHtml(getPlayerNick(players, p.uid))}
+                                    <span>${escapeHtml(getPlayerAvatar(players, p.uid))}</span>
+                                    <span style="${np.textStyle}">${escapeHtml(getPlayerNick(players, p.uid))}</span>
                                 </span>
                                 <span class="text-[10px] text-amber-300/85 font-bold shrink-0">${bets[p.uid] || 0} 🪙</span>
                             </div>
@@ -1294,17 +1305,20 @@ export function renderKostkyTable(room, isPlayer, isHost) {
         const rankingHtml = ranking.map(r => {
             const net = (r.won || 0) - (r.bet || 0);
             const medal = r.rank === 1 ? '🥇' : r.rank === 2 ? '🥈' : r.rank === 3 ? '🥉' : `#${r.rank}`;
+            const liveUser = state.allUsersMap[r.uid] || r;
+            const np = getNameplateStyles(resolveUserCustomization(liveUser));
             return `
                 <div class="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border ${r.rank === 1
-                    ? 'bg-amber-500/20 border-amber-400 shadow-lg'
+                    ? 'ring-2 ring-amber-400 shadow-lg'
                     : r.reachedTarget
-                        ? 'bg-emerald-950/55 border-emerald-500/40'
-                        : 'bg-black/35 border-white/10'}">
+                        ? 'ring-1 ring-emerald-500/50'
+                        : ''}" style="${np.bgStyle}">
                     <div class="flex items-center gap-2 min-w-0">
                         <span class="font-black text-base shrink-0 w-7 text-center">${medal}</span>
                         <div class="min-w-0">
-                            <p class="text-sm font-extrabold text-white truncate">
-                                ${escapeHtml(r.avatar || '😎')} ${escapeHtml(r.nickname)}
+                            <p class="text-sm font-extrabold truncate">
+                                <span>${escapeHtml(getEquippedAvatarEmoji(liveUser))}</span>
+                                <span style="${np.textStyle}">${escapeHtml(r.nickname)}</span>
                                 ${r.reachedTarget ? '<span class="ml-1 text-[10px] px-1.5 py-0.5 rounded bg-amber-500/30 text-amber-200 font-bold">4000+</span>' : ''}
                             </p>
                             <p class="text-[11px] text-slate-300">

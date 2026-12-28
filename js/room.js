@@ -17,7 +17,7 @@ import {
     serializeSlotGrid
 } from './state.js';
 import { escapeHtml, escapeJsAttr, showToast } from './utils.js';
-import { getNameplateStyles, resolveUserCustomization } from './catalog.js';
+import { getNameplateStyles, getEquippedAvatarEmoji, resolveUserCustomization } from './catalog.js';
 import { ensureFixedTablesExist } from './lobby.js';
 import {
     renderKostkyTable,
@@ -1395,7 +1395,8 @@ export function renderRoomUI() {
             const liveUser = state.allUsersMap[p.uid];
             const pCredits = liveUser ? liveUser.credits : '—';
             const pName = liveUser?.nickname || p.nickname;
-            const pAvatar = liveUser?.avatar || p.avatar || '😊';
+            const np = getNameplateStyles(resolveUserCustomization(liveUser || p));
+            const pAvatar = getEquippedAvatarEmoji(liveUser || p);
             const isTurn = isPlaying && gs.activePlayerUid === p.uid;
             const isEliminated = isPlaying && room.gameType === 'machacek' && Array.isArray(gs.aliveUids) && !gs.aliveUids.includes(p.uid);
             const crown = (!isFarkle && room.hostUid === p.uid) ? '<span title="Správce stolu" class="text-amber-400 text-xs">👑</span>' : '';
@@ -1420,13 +1421,13 @@ export function renderRoomUI() {
 
             return `
                 <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border ${isTurn
-                    ? 'bg-emerald-950/70 border-emerald-500/70'
+                    ? 'ring-2 ring-emerald-400/80 shadow-lg'
                     : isEliminated
-                        ? 'bg-slate-950/40 border-slate-800 opacity-50'
-                        : 'bg-slate-950/80 border-slate-800'}">
+                        ? 'opacity-50'
+                        : ''}" style="${np.bgStyle}">
                     <div class="flex items-center gap-2 min-w-0">
                         <span class="text-lg">${escapeHtml(pAvatar)}</span>
-                        <span class="text-sm font-semibold truncate ${isEliminated ? 'line-through text-slate-400' : ''}" style="${getNameplateStyles(resolveUserCustomization(liveUser || p)).textStyle}">${escapeHtml(pName)}</span>
+                        <span class="text-sm font-semibold truncate ${isEliminated ? 'line-through text-slate-400' : ''}" style="${np.textStyle}">${escapeHtml(pName)}</span>
                         ${crown}
                         ${isTurn ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-600 text-white font-bold">Na tahu</span>' : ''}
                         ${isEliminated ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-rose-900/70 text-rose-300 font-bold">Venku</span>' : ''}
@@ -1452,13 +1453,14 @@ export function renderRoomUI() {
         specList.innerHTML = spectators.map(s => {
             const liveUser = state.allUsersMap[s.uid];
             const sName = liveUser?.nickname || s.nickname;
-            const sAvatar = liveUser?.avatar || s.avatar || '👀';
+            const np = getNameplateStyles(resolveUserCustomization(liveUser || s));
+            const sAvatar = getEquippedAvatarEmoji(liveUser || s);
             const kickBtn = state.isAdmin && s.uid !== state.currentUser.uid
                 ? `<button onclick="adminKickFromTable('${escapeJsAttr(room.id)}', '${escapeJsAttr(s.uid)}')" title="Vyhodit diváka" class="ml-1 text-rose-400 hover:text-rose-200">✕</button>`
                 : '';
             return `
-                <span class="px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-300 inline-flex items-center">
-                    ${escapeHtml(sAvatar)} ${escapeHtml(sName)}${kickBtn}
+                <span class="px-2 py-1 rounded-lg border text-xs inline-flex items-center gap-1" style="${np.bgStyle}">
+                    <span>${escapeHtml(sAvatar)}</span><span style="${np.textStyle}">${escapeHtml(sName)}</span>${kickBtn}
                 </span>
             `;
         }).join('');
