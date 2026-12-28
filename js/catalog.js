@@ -69,16 +69,16 @@ export const RARITY_META = {
 };
 
 export const SHOP_CATEGORIES = {
+    avatar: { label: 'Avatar', icon: '😎', scope: 'general' },
     nameplateBg: { label: 'Pozadí jmenovky', icon: '🪪', scope: 'general' },
     nameColor: { label: 'Barva jména', icon: '🎨', scope: 'general' },
-    nameBadge: { label: 'Emoji k jmenovce', icon: '✨', scope: 'general' },
     diceSkin: { label: 'Skiny kostek', icon: '🎲', scope: 'dice' },
     cardSkin: { label: 'Podoba karet', icon: '🃏', scope: 'karty' },
     frameSkin: { label: 'Rámeček automatu', icon: '🎰', scope: 'automat' }
 };
 
 export const GAME_CUSTOMIZATION_FOLDERS = [
-    { key: 'general', name: 'Jmenovka a profil', icon: '🪪', desc: 'Barva pozadí jmenovky, barva jména a extra emoji viditelné u všech stolů i v žebříčku.' },
+    { key: 'general', name: 'Jmenovka a profil', icon: '🪪', desc: 'Avatar, pozadí jmenovky a barva jména viditelné u všech stolů i v žebříčku.' },
     { key: 'kostky', name: 'Farkle', icon: '🎲', desc: 'Vzhled kostek při hodu ve Farkle — uvidí je i všichni ostatní hráči u stolu.' },
     { key: 'machacek', name: 'Macháček', icon: '🎲', desc: 'Vzhled kostek v Macháčkovi — při odhalení je uvidí i ostatní hráči.' },
     { key: 'karty', name: 'Karetní hry', icon: '🃏', desc: 'Rub a motiv karet připravený pro nadcházející karetní hry.' },
@@ -86,9 +86,9 @@ export const GAME_CUSTOMIZATION_FOLDERS = [
 ];
 
 export const DEFAULT_CUSTOMIZATION = {
+    avatar: 'avatar_cool',
     nameplateBg: 'bg_default',
     nameColor: 'color_default',
-    nameBadge: 'badge_none',
     games: {
         kostky: { diceSkin: 'dice_classic' },
         machacek: { diceSkin: 'dice_classic' },
@@ -98,6 +98,24 @@ export const DEFAULT_CUSTOMIZATION = {
 };
 
 export const SHOP_ITEMS = [
+    // --- Avatary (cosmetic) ---
+    { id: 'avatar_cool', category: 'avatar', rarity: 'common', price: 0, name: 'Cool', desc: 'Klasický cool.', emoji: '😎' },
+    { id: 'avatar_cowboy', category: 'avatar', rarity: 'common', price: 0, name: 'Kovboj', desc: 'Westernový.', emoji: '🤠' },
+    { id: 'avatar_fox', category: 'avatar', rarity: 'common', price: 0, name: 'Liška', desc: 'Chytrá liška.', emoji: '🦊' },
+    { id: 'avatar_lion', category: 'avatar', rarity: 'common', price: 0, name: 'Lev', desc: 'Král zvířat.', emoji: '🦁' },
+    { id: 'avatar_panda', category: 'avatar', rarity: 'common', price: 20, name: 'Panda', desc: 'Roztomilá panda.', emoji: '🐼' },
+    { id: 'avatar_frog', category: 'avatar', rarity: 'common', price: 20, name: 'Žába', desc: 'Žabák.', emoji: '🐸' },
+    { id: 'avatar_robot', category: 'avatar', rarity: 'rare', price: 50, name: 'Robot', desc: 'Futuristický robot.', emoji: '🤖' },
+    { id: 'avatar_ghost', category: 'avatar', rarity: 'rare', price: 50, name: 'Duch', desc: 'Strašidelný.', emoji: '👻' },
+    { id: 'avatar_wizard', category: 'avatar', rarity: 'epic', price: 90, name: 'Čaroděj', desc: 'Mocný mág.', emoji: '🧙' },
+    { id: 'avatar_vampire', category: 'avatar', rarity: 'epic', price: 90, name: 'Upír', desc: 'Temný upír.', emoji: '🧛' },
+    { id: 'avatar_ninja', category: 'avatar', rarity: 'rare', price: 70, name: 'Ninja', desc: 'Tichý zabiják.', emoji: '🥷' },
+    { id: 'avatar_crown', category: 'avatar', rarity: 'legendary', price: 160, name: 'Koruna', desc: 'Královská.', emoji: '👑' },
+    { id: 'avatar_star', category: 'avatar', rarity: 'rare', price: 60, name: 'Hvězda', desc: 'Zářící hvězda.', emoji: '⭐' },
+    { id: 'avatar_fire', category: 'avatar', rarity: 'epic', price: 100, name: 'Oheň', desc: 'Plamenný.', emoji: '🔥' },
+    { id: 'avatar_diamond', category: 'avatar', rarity: 'legendary', price: 180, name: 'Diamant', desc: 'Drahocenný.', emoji: '💎' },
+    { id: 'avatar_rocket', category: 'avatar', rarity: 'rare', price: 55, name: 'Raketa', desc: 'Rychlá raketa.', emoji: '🚀' },
+
     // --- Pozadí jmenovky ---
     { id: 'bg_default', category: 'nameplateBg', rarity: 'common', price: 0, name: 'Klasické', desc: 'Výchozí tmavé pozadí.', bgStyle: 'background:linear-gradient(135deg,#1e293b,#0f172a);border-color:rgba(100,116,139,.5);' },
     { id: 'bg_emerald', category: 'nameplateBg', rarity: 'common', price: 40, name: 'Smaragd', desc: 'Zelený gradient.', bgStyle: 'background:linear-gradient(135deg,#064e3b,#022c22);border-color:rgba(52,211,153,.45);' },
@@ -117,16 +135,6 @@ export const SHOP_ITEMS = [
     { id: 'color_violet', category: 'nameColor', rarity: 'epic', price: 100, name: 'Fialová', desc: 'Hluboká fialová.', textStyle: 'color:#c084fc;' },
     { id: 'color_gold', category: 'nameColor', rarity: 'legendary', price: 180, name: 'Zlatá', desc: 'Metalické zlato.', textStyle: 'color:#fde68a;text-shadow:0 0 8px rgba(251,191,36,.5);' },
     { id: 'color_rainbow', category: 'nameColor', rarity: 'legendary', price: 220, name: 'Duhová', desc: 'Animovaný gradient.', textStyle: 'background:linear-gradient(90deg,#f43f5e,#fbbf24,#22d3ee,#a855f7);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;' },
-
-    // --- Emoji badge ---
-    { id: 'badge_none', category: 'nameBadge', rarity: 'common', price: 0, name: 'Bez emoji', desc: 'Žádné extra emoji.', emoji: '' },
-    { id: 'badge_star', category: 'nameBadge', rarity: 'common', price: 25, name: 'Hvězda', desc: '⭐', emoji: '⭐' },
-    { id: 'badge_fire', category: 'nameBadge', rarity: 'common', price: 25, name: 'Oheň', desc: '🔥', emoji: '🔥' },
-    { id: 'badge_crown', category: 'nameBadge', rarity: 'rare', price: 70, name: 'Koruna', desc: '👑', emoji: '👑' },
-    { id: 'badge_diamond', category: 'nameBadge', rarity: 'epic', price: 120, name: 'Diamant', desc: '💎', emoji: '💎' },
-    { id: 'badge_rocket', category: 'nameBadge', rarity: 'rare', price: 55, name: 'Raketa', desc: '🚀', emoji: '🚀' },
-    { id: 'badge_skull', category: 'nameBadge', rarity: 'epic', price: 110, name: 'Lebka', desc: '💀', emoji: '💀' },
-    { id: 'badge_trophy', category: 'nameBadge', rarity: 'legendary', price: 200, name: 'Trofej', desc: '🏆', emoji: '🏆' },
 
     // --- Skiny kostek ---
     { id: 'dice_classic', category: 'diceSkin', rarity: 'common', price: 0, name: 'Klasické', desc: 'Bílé kostky s černými tečkami.' },
@@ -163,18 +171,18 @@ export function getDailyShopItems(dateKey = getLocalDateKey()) {
     const rng = mulberry32(seed);
 
     const pools = {
+        avatar: getItemsByCategory('avatar').filter(i => i.price > 0),
         nameplateBg: getItemsByCategory('nameplateBg').filter(i => i.price > 0),
         nameColor: getItemsByCategory('nameColor').filter(i => i.price > 0),
-        nameBadge: getItemsByCategory('nameBadge').filter(i => i.price > 0),
         diceSkin: getItemsByCategory('diceSkin').filter(i => i.price > 0),
         cardSkin: getItemsByCategory('cardSkin').filter(i => i.price > 0),
         frameSkin: getItemsByCategory('frameSkin').filter(i => i.price > 0)
     };
 
     const selected = [
+        ...pickSeeded(pools.avatar, 1, rng),
         ...pickSeeded(pools.nameplateBg, 1, rng),
         ...pickSeeded(pools.nameColor, 1, rng),
-        ...pickSeeded(pools.nameBadge, 1, rng),
         ...pickSeeded(pools.diceSkin, 1, rng)
     ];
 
@@ -188,7 +196,10 @@ export function resolveUserCustomization(userProfile) {
         : {};
 
     const pick = (id, fallback) => {
-        if (id && (id.endsWith('_default') || id === 'badge_none' || inv.has(id))) return id;
+        if (!id) return fallback;
+        const item = SHOP_ITEM_MAP[id];
+        if (item && (item.price === 0 || inv.has(id))) return id;
+        if (id.endsWith('_default')) return id;
         return fallback;
     };
 
@@ -208,15 +219,19 @@ export function resolveUserCustomization(userProfile) {
     };
 
     return {
+        avatar: pick(raw.avatar, DEFAULT_CUSTOMIZATION.avatar),
         nameplateBg: pick(raw.nameplateBg, DEFAULT_CUSTOMIZATION.nameplateBg),
         nameColor: pick(raw.nameColor, DEFAULT_CUSTOMIZATION.nameColor),
-        nameBadge: pick(raw.nameBadge, DEFAULT_CUSTOMIZATION.nameBadge),
         games
     };
 }
 
 /** Vybavený skin kostek pro danou hru (kostky / machacek). */
-export function getUserEquippedDiceSkin(userProfile, gameType = 'kostky') {
+export function getEquippedAvatarEmoji(userProfile) {
+    const resolved = resolveUserCustomization(userProfile);
+    const item = SHOP_ITEM_MAP[resolved.avatar];
+    return item?.emoji || userProfile?.avatar || '😎';
+}
     const resolved = resolveUserCustomization(userProfile);
     const skin = resolved?.games?.[gameType]?.diceSkin;
     return skin || DEFAULT_CUSTOMIZATION.games?.[gameType]?.diceSkin || 'dice_classic';
@@ -225,11 +240,9 @@ export function getUserEquippedDiceSkin(userProfile, gameType = 'kostky') {
 export function getNameplateStyles(customization) {
     const bg = SHOP_ITEM_MAP[customization?.nameplateBg] || SHOP_ITEM_MAP.bg_default;
     const color = SHOP_ITEM_MAP[customization?.nameColor] || SHOP_ITEM_MAP.color_default;
-    const badge = SHOP_ITEM_MAP[customization?.nameBadge] || SHOP_ITEM_MAP.badge_none;
     return {
         bgStyle: bg.bgStyle || '',
-        textStyle: color.textStyle || '',
-        badgeEmoji: badge.emoji || ''
+        textStyle: color.textStyle || ''
     };
 }
 

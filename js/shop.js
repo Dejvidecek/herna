@@ -62,6 +62,13 @@ function renderItemPreview(item, userProfile) {
             </div>
         `;
     }
+    if (item.category === 'avatar') {
+        return `
+            <div class="flex items-center justify-center py-2">
+                <span class="text-4xl">${escapeHtml(item.emoji || '😎')}</span>
+            </div>
+        `;
+    }
     if (item.category === 'nameplateBg') {
         return `
             <div class="rounded-xl border px-3 py-2 flex items-center justify-center gap-1.5 text-sm font-extrabold text-white" style="${item.bgStyle}">
@@ -73,14 +80,6 @@ function renderItemPreview(item, userProfile) {
         return `
             <div class="rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-center text-base font-black truncate">
                 <span style="${item.textStyle}">${nick}</span>
-            </div>
-        `;
-    }
-    if (item.category === 'nameBadge') {
-        return `
-            <div class="rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 flex items-center justify-center gap-1.5 text-sm font-bold text-white">
-                <span>${avatar}</span><span>${nick}</span>
-                ${item.emoji ? `<span class="text-lg">${escapeHtml(item.emoji)}</span>` : '<span class="text-xs text-slate-500">(bez)</span>'}
             </div>
         `;
     }
@@ -250,7 +249,7 @@ export async function equipCustomization(category, itemId, gameKey = null) {
             if (!snap.exists()) throw new Error('Profil neexistuje');
             const data = snap.data();
             const inv = new Set(Array.isArray(data.inventory) ? data.inventory : []);
-            if (item.price > 0 && !inv.has(itemId) && !itemId.endsWith('_default') && itemId !== 'badge_none') {
+            if (item.price > 0 && !inv.has(itemId) && !itemId.endsWith('_default')) {
                 throw new Error('Nevlastníš');
             }
 
@@ -267,13 +266,38 @@ export async function equipCustomization(category, itemId, gameKey = null) {
                 customization[category] = itemId;
             }
 
-            tx.update(ref, { customization });
+            const updatePayload = { customization };
+            if (category === 'avatar' && item.emoji) {
+                updatePayload.avatar = item.emoji;
+            }
+
+            tx.update(ref, updatePayload);
         });
+
+        // Optimistická aktualizace lokálního stavu pro okamžité zobrazení
+        if (state.userProfile) {
+            if (!state.userProfile.customization) state.userProfile.customization = {};
+            if (gameKey) {
+                if (!state.userProfile.customization.games) state.userProfile.customization.games = {};
+                if (!state.userProfile.customization.games[gameKey]) state.userProfile.customization.games[gameKey] = {};
+                state.userProfile.customization.games[gameKey][category] = itemId;
+            } else {
+                state.userProfile.customization[category] = itemId;
+            }
+            if (category === 'avatar' && item.emoji) {
+                state.userProfile.avatar = item.emoji;
+            }
+        }
 
         showToast('Vzhled nastaven.', 'success');
         if (typeof window.renderProfileCustomizationFolders === 'function') {
             window.renderProfileCustomizationFolders();
         }
+        if (category === 'avatar' && item.emoji) {
+            const picker = document.getElementById('profile-avatar-picker');
+            if (picker) picker.innerHTML = `<div class="text-4xl">${escapeHtml(item.emoji)}</div>`;
+        }
+        if (typeof window.updateHeaderUI === 'function') window.updateHeaderUI();
     } catch (err) {
         if (err?.message?.includes('Nevlastníš')) showToast('Tuto položku nevlastníš.', 'error');
         else {
@@ -305,9 +329,9 @@ export function renderProfileCustomizationFolders() {
     let folderContent = '';
     if (folder.key === 'general') {
         folderContent = [
+            renderSelectableGroup('Avatar', 'avatar', resolved.avatar, inventorySet),
             renderSelectableGroup('Pozadí jmenovky', 'nameplateBg', resolved.nameplateBg, inventorySet),
-            renderSelectableGroup('Barva jména', 'nameColor', resolved.nameColor, inventorySet),
-            renderSelectableGroup('Emoji k jmenovce', 'nameBadge', resolved.nameBadge, inventorySet)
+            renderSelectableGroup('Barva jména', 'nameColor', resolved.nameColor, inventorySet)
         ].join('<div class="h-3"></div>');
     } else if (folder.key === 'kostky') {
         folderContent = renderSelectableGroup('Skin kostek (Farkle)', 'diceSkin', resolved.games.kostky.diceSkin, inventorySet, 'kostky');

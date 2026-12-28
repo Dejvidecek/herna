@@ -117,8 +117,7 @@ export function renderStyledName(userOrUid, fallbackName = 'Hráč') {
         : (userOrUid?.uid ? getUserByUid(userOrUid.uid, userOrUid) : userOrUid);
     const name = escapeHtml(userObj?.nickname || fallbackName);
     const np = getNameplateStyles(resolveUserCustomization(userObj));
-    const badge = np.badgeEmoji ? ` <span class="align-middle" aria-hidden="true">${escapeHtml(np.badgeEmoji)}</span>` : '';
-    return `<span style="${np.textStyle}">${name}</span>${badge}`;
+    return `<span style="${np.textStyle}">${name}</span>`;
 }
 
 export function renderPlayerNameplate(userOrUid, {
@@ -145,7 +144,6 @@ export function renderPlayerNameplate(userOrUid, {
                 <div class="min-w-0">
                     <p class="text-sm font-extrabold truncate flex items-center gap-1">
                         <span class="truncate" style="${np.textStyle}">${name}</span>
-                        ${np.badgeEmoji ? `<span class="shrink-0 text-sm">${escapeHtml(np.badgeEmoji)}</span>` : ''}
                         ${isAdmin ? '<span title="Správce Doupěte" class="text-[11px] text-violet-300 shrink-0">🛡️</span>' : ''}
                         ${isMe ? '<span class="text-[10px] text-emerald-300 shrink-0">(ty)</span>' : ''}
                     </p>

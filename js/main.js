@@ -326,8 +326,7 @@ function initUIEvents() {
         }
         try {
             await writeUserUpdate(state.currentUser.uid, {
-                nickname,
-                avatar: state.profileSelectedAvatar || '😊'
+                nickname
             });
             closeProfileModal();
             showToast('Profil byl úspěšně aktualizován.', 'success');
