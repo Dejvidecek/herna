@@ -154,10 +154,46 @@ export const SHOP_ITEMS = [
     { id: 'card_neon', category: 'cardSkin', rarity: 'legendary', price: 240, name: 'Neonový rub', desc: 'Fialový neon.', previewStyle: 'background:linear-gradient(145deg,#4a044e,#7e22ce);border-color:#e879f9;box-shadow:0 0 10px rgba(232,121,249,.35);' },
 
     // --- Rámeček automatu ---
-    { id: 'frame_classic', category: 'frameSkin', rarity: 'common', price: 0, name: 'Klasický', desc: 'Výchozí rámeček.', frameStyle: 'border-color:#475569;box-shadow:inset 0 0 20px rgba(0,0,0,.5);' },
-    { id: 'frame_gold', category: 'frameSkin', rarity: 'epic', price: 130, name: 'Zlatý', desc: 'Zlaté podsvícení.', frameStyle: 'border-color:#fbbf24;box-shadow:0 0 18px rgba(251,191,36,.35),inset 0 0 20px rgba(0,0,0,.4);' },
-    { id: 'frame_neon', category: 'frameSkin', rarity: 'legendary', price: 220, name: 'Neonový', desc: 'Růžový neon.', frameStyle: 'border-color:#e879f9;box-shadow:0 0 20px rgba(232,121,249,.4),inset 0 0 20px rgba(0,0,0,.4);' },
-    { id: 'frame_ice', category: 'frameSkin', rarity: 'rare', price: 85, name: 'Ledový', desc: 'Modré podsvícení.', frameStyle: 'border-color:#22d3ee;box-shadow:0 0 16px rgba(34,211,238,.3),inset 0 0 20px rgba(0,0,0,.4);' }
+    {
+        id: 'frame_classic',
+        category: 'frameSkin',
+        rarity: 'common',
+        price: 0,
+        name: 'Klasický',
+        desc: 'Výchozí rámeček.',
+        frameStyle: 'border-color:#475569;box-shadow:inset 0 0 20px rgba(0,0,0,.5);',
+        cabinetStyle: ''
+    },
+    {
+        id: 'frame_gold',
+        category: 'frameSkin',
+        rarity: 'epic',
+        price: 130,
+        name: 'Zlatý',
+        desc: 'Zlaté podsvícení celého automatu.',
+        frameStyle: 'border-color:#fbbf24;box-shadow:0 0 22px rgba(251,191,36,.45),inset 0 0 20px rgba(0,0,0,.4);',
+        cabinetStyle: 'background:radial-gradient(circle at 50% 0%, #5c3d08 0%, #1c1608 55%, #090d16 100%);border:4px solid #fbbf24;box-shadow:0 0 48px rgba(251,191,36,.48),0 0 18px rgba(253,224,71,.28),inset 0 0 45px rgba(0,0,0,.8);'
+    },
+    {
+        id: 'frame_neon',
+        category: 'frameSkin',
+        rarity: 'legendary',
+        price: 220,
+        name: 'Neonový',
+        desc: 'Růžový neon celého automatu.',
+        frameStyle: 'border-color:#e879f9;box-shadow:0 0 24px rgba(232,121,249,.5),inset 0 0 20px rgba(0,0,0,.4);',
+        cabinetStyle: 'background:radial-gradient(circle at 50% 0%, #581c87 0%, #200a35 55%, #090d16 100%);border:4px solid #e879f9;box-shadow:0 0 52px rgba(232,121,249,.55),0 0 22px rgba(192,132,252,.35),inset 0 0 45px rgba(0,0,0,.8);'
+    },
+    {
+        id: 'frame_ice',
+        category: 'frameSkin',
+        rarity: 'rare',
+        price: 85,
+        name: 'Ledový',
+        desc: 'Modré podsvícení celého automatu.',
+        frameStyle: 'border-color:#22d3ee;box-shadow:0 0 22px rgba(34,211,238,.45),inset 0 0 20px rgba(0,0,0,.4);',
+        cabinetStyle: 'background:radial-gradient(circle at 50% 0%, #0e4f66 0%, #081e2b 55%, #090d16 100%);border:4px solid #22d3ee;box-shadow:0 0 48px rgba(34,211,238,.48),0 0 18px rgba(103,232,249,.28),inset 0 0 45px rgba(0,0,0,.8);'
+    }
 ];
 
 export const SHOP_ITEM_MAP = Object.fromEntries(SHOP_ITEMS.map(i => [i.id, i]));

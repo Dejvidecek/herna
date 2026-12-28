@@ -24,6 +24,7 @@ import { clearSlotAnimTimers, renderSlotRoomUI } from './games/automat.js';
 import { closeAdminModal, refreshAdminPanelIfOpen } from './admin.js';
 import { startDuelListeners, stopDuelListeners } from './duels.js';
 import { initPresenceListeners, sweepStaleSeatsInAllRooms } from './presence.js';
+import { checkAndNotifyNewChallenges, resetChallengeNotifications } from './challenges.js';
 
 let authSessionGen = 0;
 let isLoggingOut = false;
@@ -235,6 +236,7 @@ export function showAuthScreen() {
     state.currentUser = null;
     state.userProfile = null;
     state.hasLoadedProfileOnce = false;
+    resetChallengeNotifications();
     state.isAdmin = false;
     state.adminUids = new Set();
     state.allUsersMap = {};
@@ -360,6 +362,7 @@ export function startRealtimeListeners() {
         }
 
         updateHeaderUI();
+        checkAndNotifyNewChallenges(state.userProfile);
         renderFixedTables();
         renderLeaderboard(users);
         if (state.currentRoomId && state.currentRoomData) {

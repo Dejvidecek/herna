@@ -11,6 +11,44 @@ import {
 } from './catalog.js';
 
 let activeChallengesTab = 'daily';
+let notifiedForUid = null;
+let notifiedReadyChallengeKeys = new Set();
+
+export function resetChallengeNotifications() {
+    notifiedForUid = null;
+    notifiedReadyChallengeKeys = new Set();
+}
+
+export function checkAndNotifyNewChallenges(userProfile) {
+    const uid = userProfile?.uid || state.currentUser?.uid;
+    if (!uid || !userProfile) return;
+
+    const todayKey = getLocalDateKey();
+    const weekKey = getWeekKey();
+    const cs = ensureChallengeBuckets(userProfile.challengeState, todayKey, weekKey);
+    const all = [...CHALLENGES_DAILY, ...CHALLENGES_WEEKLY];
+
+    if (notifiedForUid !== uid) {
+        notifiedForUid = uid;
+        notifiedReadyChallengeKeys = new Set();
+        for (const ch of all) {
+            const periodKey = ch.period === 'daily' ? todayKey : weekKey;
+            if (isChallengeReady(cs, ch) || isChallengeClaimed(cs, ch)) {
+                notifiedReadyChallengeKeys.add(`${periodKey}:${ch.id}`);
+            }
+        }
+        return;
+    }
+
+    for (const ch of all) {
+        const periodKey = ch.period === 'daily' ? todayKey : weekKey;
+        const key = `${periodKey}:${ch.id}`;
+        if (isChallengeReady(cs, ch) && !notifiedReadyChallengeKeys.has(key)) {
+            notifiedReadyChallengeKeys.add(key);
+            showChallengeCompletePopup(ch.title);
+        }
+    }
+}
 
 export function ensureChallengeBuckets(rawState, todayKey = getLocalDateKey(), weekKey = getWeekKey()) {
     const src = (rawState && typeof rawState === 'object') ? rawState : {};
@@ -87,29 +125,13 @@ export function applyChallengeEventToUserData(userData, eventType, amount = 1, t
 export async function recordChallengeEvent(uid, eventType, amount = 1) {
     if (!uid || !eventType) return;
     try {
-        let newlyReady = [];
         await runTransaction(db, async (tx) => {
             const ref = userDoc(uid);
             const snap = await tx.get(ref);
             if (!snap.exists()) return;
-            const oldCs = ensureChallengeBuckets(snap.data()?.challengeState);
             const nextCs = applyChallengeEventToUserData(snap.data(), eventType, amount);
             tx.update(ref, { challengeState: nextCs });
-
-            // Detekce nově splněných výzev
-            const all = [...CHALLENGES_DAILY, ...CHALLENGES_WEEKLY];
-            for (const ch of all) {
-                const wasReady = isChallengeReady(oldCs, ch);
-                const isNowReady = isChallengeReady(nextCs, ch);
-                if (!wasReady && isNowReady) {
-                    newlyReady.push(ch.title);
-                }
-            }
         });
-        // Zobraz popup pro nově splněné (jen pro aktuálního uživatele)
-        if (newlyReady.length && state.currentUser?.uid === uid) {
-            newlyReady.forEach(title => showChallengeCompletePopup(title));
-        }
     } catch (err) {
         console.error('Chyba uložení postupu výzvy:', err);
     }
@@ -210,21 +232,34 @@ export async function claimChallengeReward(challengeId) {
 }
 
 export function showChallengeCompletePopup(title) {
-    let popup = document.getElementById('challenge-complete-popup');
-    if (!popup) {
-        popup = document.createElement('div');
-        popup.id = 'challenge-complete-popup';
-        popup.className = 'fixed top-16 left-1/2 -translate-x-1/2 z-[100] px-5 py-3 rounded-2xl bg-gradient-to-r from-amber-500 to-yellow-400 text-slate-900 font-extrabold text-sm shadow-xl transition-all duration-300 opacity-0 pointer-events-none';
-        popup.style.transform = 'translate(-50%, -10px)';
-        document.body.appendChild(popup);
+    let container = document.getElementById('challenge-complete-popup');
+    if (!container) {
+        container = document.createElement('div');
+        container.id = 'challenge-complete-popup';
+        container.className = 'fixed top-4 left-1/2 -translate-x-1/2 z-[100] flex flex-col items-center gap-2 pointer-events-none px-4 w-full max-w-md';
+        document.body.appendChild(container);
     }
-    popup.textContent = `🎉 Splnil jsi výzvu „${title}"! Vyzvedni si odměnu.`;
-    popup.classList.remove('opacity-0');
-    popup.style.transform = 'translate(-50%, 0)';
+
+    const popup = document.createElement('button');
+    popup.type = 'button';
+    popup.className = 'pointer-events-auto px-5 py-3 rounded-2xl bg-gradient-to-r from-amber-500 to-yellow-400 text-slate-950 font-extrabold text-xs sm:text-sm shadow-2xl border border-yellow-200/80 transition-all duration-300 opacity-0 -translate-y-2 hover:brightness-105 cursor-pointer text-center';
+    popup.textContent = `🎉 Splnil jsi výzvu „${title}"! Čeká na tebe odměna.`;
+    popup.addEventListener('click', () => {
+        openChallengesModal();
+        popup.remove();
+    });
+    container.appendChild(popup);
+
+    requestAnimationFrame(() => {
+        popup.classList.remove('opacity-0', '-translate-y-2');
+        popup.classList.add('opacity-100', 'translate-y-0');
+    });
+
     setTimeout(() => {
-        popup.classList.add('opacity-0');
-        popup.style.transform = 'translate(-50%, -10px)';
-    }, 3500);
+        popup.classList.remove('opacity-100', 'translate-y-0');
+        popup.classList.add('opacity-0', '-translate-y-2');
+        setTimeout(() => popup.remove(), 320);
+    }, 4500);
 }
 
 window.claimChallengeReward = claimChallengeReward;
@@ -291,28 +326,53 @@ export function renderChallengesModal() {
     if (!container) return;
 
     const cs = ensureChallengeBuckets(state.userProfile?.challengeState);
+    const dailyReadyCount = CHALLENGES_DAILY.filter(ch => isChallengeReady(cs, ch)).length;
+    const weeklyReadyCount = CHALLENGES_WEEKLY.filter(ch => isChallengeReady(cs, ch)).length;
+    const isDaily = activeChallengesTab !== 'weekly';
 
-    const dailyHtml = CHALLENGES_DAILY.map(ch => renderChallengeTile(ch, cs)).join('');
-    const weeklyTopHtml = CHALLENGES_WEEKLY.slice(0, 5).map(ch => renderChallengeTile(ch, cs)).join('');
-    const weeklyBottomHtml = CHALLENGES_WEEKLY.slice(5, 10).map(ch => renderChallengeTile(ch, cs)).join('');
+    const dailyBadge = dailyReadyCount > 0
+        ? `<span class="ml-1.5 px-1.5 py-0.5 rounded-full text-[10px] font-black bg-amber-400 text-slate-950">${dailyReadyCount}</span>`
+        : '';
+    const weeklyBadge = weeklyReadyCount > 0
+        ? `<span class="ml-1.5 px-1.5 py-0.5 rounded-full text-[10px] font-black bg-amber-400 text-slate-950">${weeklyReadyCount}</span>`
+        : '';
 
-    container.innerHTML = `
-        <div class="grid grid-cols-1 xl:grid-cols-2 gap-5 items-start">
-            <div class="min-w-0">
-                <h3 class="text-sm font-extrabold text-amber-300 mb-3 flex items-center gap-2">
-                    <span>📅</span> Denní výzvy (${CHALLENGES_DAILY.length})
-                </h3>
-                <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2.5">${dailyHtml}</div>
-            </div>
-            <div class="min-w-0 xl:border-l xl:border-slate-700/60 xl:pl-5 space-y-2.5">
-                <h3 class="text-sm font-extrabold text-sky-300 flex items-center gap-2">
-                    <span>📆</span> Týdenní výzvy (${CHALLENGES_WEEKLY.length})
-                </h3>
-                <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2.5">${weeklyTopHtml}</div>
-                <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2.5">${weeklyBottomHtml}</div>
-            </div>
+    const tabsHtml = `
+        <div class="flex items-center justify-center gap-2 mb-4 p-1 bg-slate-950 rounded-xl border border-slate-800 max-w-md mx-auto">
+            <button type="button" onclick="setChallengesTab('daily')"
+                class="flex-1 py-2 px-3 rounded-lg text-xs sm:text-sm font-extrabold transition flex items-center justify-center ${isDaily
+                    ? 'bg-amber-500 text-slate-950 shadow'
+                    : 'text-slate-400 hover:text-white'}">
+                📅 Denní (${CHALLENGES_DAILY.length})${dailyBadge}
+            </button>
+            <button type="button" onclick="setChallengesTab('weekly')"
+                class="flex-1 py-2 px-3 rounded-lg text-xs sm:text-sm font-extrabold transition flex items-center justify-center ${!isDaily
+                    ? 'bg-sky-500 text-slate-950 shadow'
+                    : 'text-slate-400 hover:text-white'}">
+                📆 Týdenní (${CHALLENGES_WEEKLY.length})${weeklyBadge}
+            </button>
         </div>
     `;
+
+    if (isDaily) {
+        const dailyHtml = CHALLENGES_DAILY.map(ch => renderChallengeTile(ch, cs)).join('');
+        container.innerHTML = `
+            ${tabsHtml}
+            <div class="min-h-[300px] sm:min-h-[340px] flex items-center">
+                <div class="w-full grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">${dailyHtml}</div>
+            </div>
+        `;
+    } else {
+        const weeklyTopHtml = CHALLENGES_WEEKLY.slice(0, 5).map(ch => renderChallengeTile(ch, cs)).join('');
+        const weeklyBottomHtml = CHALLENGES_WEEKLY.slice(5, 10).map(ch => renderChallengeTile(ch, cs)).join('');
+        container.innerHTML = `
+            ${tabsHtml}
+            <div class="space-y-3 min-h-[300px] sm:min-h-[340px]">
+                <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">${weeklyTopHtml}</div>
+                <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">${weeklyBottomHtml}</div>
+            </div>
+        `;
+    }
 }
 
 window.renderChallengesModal = renderChallengesModal;

@@ -1141,11 +1141,15 @@ export function renderSlotRoomUI(cardFlipMode = 'none') {
 
     // Válce + zvýraznění výherních čar + výherní tabulka (neodkrývat předčasně během animace)
     const reelsFrame = document.getElementById('slot-reels-grid')?.parentElement;
+    const cabinetEl = document.querySelector('#slot-view .slot-cabinet');
+    const frameOwner = activePlayer ? (state.allUsersMap?.[activePlayer.uid] || activePlayer) : state.userProfile;
+    const frameSkinId = resolveUserCustomization(frameOwner)?.games?.automat?.frameSkin || 'frame_classic';
+    const frameItem = SHOP_ITEM_MAP[frameSkinId];
     if (reelsFrame) {
-        const frameOwner = activePlayer ? (state.allUsersMap?.[activePlayer.uid] || activePlayer) : state.userProfile;
-        const frameSkinId = resolveUserCustomization(frameOwner)?.games?.automat?.frameSkin || 'frame_classic';
-        const frameItem = SHOP_ITEM_MAP[frameSkinId];
         reelsFrame.style.cssText = (frameSkinId !== 'frame_classic' && frameItem?.frameStyle) ? frameItem.frameStyle : '';
+    }
+    if (cabinetEl) {
+        cabinetEl.style.cssText = (frameSkinId !== 'frame_classic' && frameItem?.cabinetStyle) ? frameItem.cabinetStyle : '';
     }
 
     if (!state.isSlotAnimating) {

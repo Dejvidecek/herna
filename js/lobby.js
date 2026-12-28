@@ -150,25 +150,25 @@ export function renderLeaderboard(users) {
         const avatarEmoji = getEquippedAvatarEmoji(u);
 
         return `
-            <div class="mx-2 my-1.5 rounded-xl border px-3 py-2.5 flex items-center justify-between gap-2 ${isMe ? 'ring-1 ring-emerald-400/70' : ''}" style="${np.bgStyle}">
-                <div class="flex items-center gap-2.5 min-w-0">
-                    <span class="text-base shrink-0">${medal}</span>
-                    <span class="text-lg shrink-0">${escapeHtml(avatarEmoji)}</span>
-                    <div class="min-w-0">
-                        <p class="text-sm font-bold truncate flex items-center gap-1">
-                            <span class="truncate" style="${np.textStyle}">${escapeHtml(u.nickname || 'Hráč')}</span>
-                            ${isUserAdmin ? '<span title="Správce Doupěte" class="text-[11px] text-violet-400">🛡️</span>' : ''}
-                            ${isMe ? '<span class="text-[10px] text-emerald-300">(ty)</span>' : ''}
-                        </p>
-                        <p class="text-[11px] text-slate-300/80">Výher: ${wins} • Her: ${gamesPlayed}</p>
+            <div class="px-3 py-1.5 flex items-center gap-2">
+                <span class="text-base shrink-0 w-7 flex items-center justify-center">${medal}</span>
+                <div class="flex-1 min-w-0 rounded-xl border px-3 py-2 flex items-center justify-between gap-2 ${isMe ? 'ring-1 ring-emerald-400/70' : ''}" style="${np.bgStyle}">
+                    <div class="flex items-center gap-2 min-w-0">
+                        <span class="text-lg shrink-0">${escapeHtml(avatarEmoji)}</span>
+                        <div class="min-w-0">
+                            <p class="text-sm font-bold truncate flex items-center gap-1">
+                                <span class="truncate" style="${np.textStyle}">${escapeHtml(u.nickname || 'Hráč')}</span>
+                                ${isUserAdmin ? '<span title="Správce Doupěte" class="text-[11px] text-violet-400">🛡️</span>' : ''}
+                                ${isMe ? '<span class="text-[10px] text-emerald-300">(ty)</span>' : ''}
+                            </p>
+                            <p class="text-[11px] text-slate-300/80">Výher: ${wins} • Her: ${gamesPlayed}</p>
+                        </div>
                     </div>
-                </div>
-                <div class="flex items-center gap-1.5 shrink-0">
-                    ${duelBtn}
-                    <div class="px-2.5 py-1 rounded-lg bg-slate-950/80 border border-amber-500/30 text-amber-300 font-extrabold text-xs">
+                    <div class="px-2.5 py-1 rounded-lg bg-slate-950/80 border border-amber-500/30 text-amber-300 font-extrabold text-xs shrink-0">
                         🪙 ${credits}
                     </div>
                 </div>
+                ${duelBtn}
             </div>
         `;
     }).join('');

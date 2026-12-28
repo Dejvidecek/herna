@@ -172,8 +172,20 @@ export async function buyShopItem(itemId) {
             });
         });
 
+        // Optimisticky aktualizujeme lokální profil, aby tlačítko hned přešlo na „Vlastníš“
+        if (state.userProfile) {
+            const inv = Array.isArray(state.userProfile.inventory) ? [...state.userProfile.inventory] : [];
+            if (!inv.includes(itemId)) inv.push(itemId);
+            state.userProfile.inventory = inv;
+            state.userProfile.credits = Math.max(0, (Number(state.userProfile.credits) || 0) - item.price);
+        }
+
         showToast(`Koupeno: ${item.name}!`, 'success');
         renderShopModal();
+        if (typeof window.updateHeaderUI === 'function') window.updateHeaderUI();
+        if (typeof window.renderProfileCustomizationFolders === 'function') {
+            window.renderProfileCustomizationFolders();
+        }
     } catch (err) {
         const msg = err?.message || '';
         if (msg.includes('Už vlastníš')) showToast('Tuto položku už vlastníš.', 'info');
